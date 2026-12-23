@@ -1,0 +1,25 @@
+{
+  "name": "clipadds-red",
+  "version": "1.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Clipadds creator and campaign website — editable local full-stack version",
+  "engines": { "node": ">=22.13.0" },
+  "scripts": {
+    "dev": "node --watch --experimental-sqlite scripts/dev.mjs",
+    "dev:supabase": "node --watch --experimental-sqlite scripts/dev.mjs",
+    "start": "node --experimental-sqlite scripts/dev.mjs",
+    "db:migrate": "node scripts/migrate-pg.mjs",
+    "test": "node --experimental-sqlite scripts/test-backend.mjs && node --experimental-sqlite scripts/test-migrations.mjs && node --experimental-sqlite scripts/test-http.mjs",
+    "test:backend": "node --experimental-sqlite scripts/test-backend.mjs",
+    "test:migrations": "node --experimental-sqlite scripts/test-migrations.mjs",
+    "test:http": "node --experimental-sqlite scripts/test-http.mjs",
+    "test:pg": "node scripts/test-pg.mjs"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4"
+  }
+}
