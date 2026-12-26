@@ -88,7 +88,7 @@ export function translateSql(sql) {
 }
 
 // int8 arrives as a string from node-postgres and as a BigInt from PGlite.
-// COUNT/SUM values here are rupee counts, safely inside Number.MAX_SAFE_INTEGER.
+// COUNT/SUM values here are USD counts, safely inside Number.MAX_SAFE_INTEGER.
 function cleanRow(row) {
   if (!row) return row;
   const out = {};

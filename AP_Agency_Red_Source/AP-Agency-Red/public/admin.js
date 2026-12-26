@@ -8,8 +8,8 @@ const main = document.getElementById('admin-main');
 const modalRoot = document.getElementById('admin-modal');
 
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const money = n => '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN');
-const number = n => Math.round(Number(n) || 0).toLocaleString('en-IN');
+const money = n => '$' + Math.round(Number(n) || 0).toLocaleString('en-US');
+const number = n => Math.round(Number(n) || 0).toLocaleString('en-US');
 const when = v => v ? String(v).slice(0, 16).replace('T', ' ') : '—';
 const pill = s => '<span class="status ' + esc(String(s).toLowerCase()) + '">' + esc(s) + '</span>';
 

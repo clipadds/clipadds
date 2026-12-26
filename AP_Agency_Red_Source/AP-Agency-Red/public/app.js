@@ -50,9 +50,9 @@ const icons = {
 };
 const icon = (name, size = 20) => '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + (icons[name] || icons.info) + '</svg>';
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const money = n => '₹' + Math.round(Number(n) || 0).toLocaleString('en-IN');
-const number = n => Math.round(Number(n) || 0).toLocaleString('en-IN');
-const compact = n => new Intl.NumberFormat('en-IN', { notation: 'compact', maximumFractionDigits: 1 }).format(Number(n) || 0);
+const money = n => '$' + Math.round(Number(n) || 0).toLocaleString('en-US');
+const number = n => Math.round(Number(n) || 0).toLocaleString('en-US');
+const compact = n => new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(Number(n) || 0);
 const formatWhen = v => v ? String(v).slice(0, 16).replace('T', ' ') : '—';
 
 // ---------------------------------------------------------------------------
@@ -65,13 +65,26 @@ const defaultState = {
 };
 let state = structuredClone(defaultState);
 
+let localApiMode = false;
 async function api(path, body) {
-  const opts = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
-  const r = await fetch('/api/' + path, opts);
-  let data;
-  try { data = await r.json(); } catch { throw Error('Server is temporarily unavailable.'); }
-  if (!r.ok) throw Error(data.error || 'Request failed.');
-  return data;
+  if (!localApiMode || !window.ClipaddsLocal) {
+    const opts = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+    let r;
+    try { r = await fetch('/api/' + path, opts); } catch { r = null; }
+    if (r) {
+      let data, json = false;
+      try { data = await r.json(); json = true; } catch { /* static host or non-JSON response */ }
+      if (json) {
+        if (!r.ok) throw Error(data.error || 'Request failed.');
+        if (localApiMode) localApiMode = false;
+        return data;
+      }
+      if (![404, 405, 501, 502, 503].includes(r.status)) throw Error('Server is temporarily unavailable.');
+    }
+  }
+  if (!window.ClipaddsLocal) throw Error('Server is temporarily unavailable.');
+  localApiMode = true;
+  return window.ClipaddsLocal.handle(path, body);
 }
 async function sync() {
   const fresh = await api('state');
@@ -192,7 +205,7 @@ function landing() {
           ${heroCard(0, 'Make it viral', 'Clipping · Instagram', 'instagram')}
           ${heroCard(1, 'Create your way', 'UGC · TikTok', 'tiktok')}
           ${heroCard(2, 'Tell your story', 'Shorts · YouTube', 'youtube')}
-          <div class="float-pill pill-earn">${icon('wallet', 26)}<div><small>Example reward</small><strong>+₹2,450</strong></div></div>
+          <div class="float-pill pill-earn">${icon('wallet', 26)}<div><small>Example reward</small><strong>+$2,450</strong></div></div>
           <div class="float-pill pill-views">${icon('chart', 24)}<div><small>Example reach</small><strong>24.8K views</strong></div></div>
         </div>
         <div class="hero-foot">Illustrative creator rewards and performance</div>
@@ -219,7 +232,7 @@ function landing() {
       </div>
       <div class="preview-panel reveal">
         <div class="preview-header"><strong>Campaign performance</strong><span>Example dashboard</span></div>
-        <div class="preview-metrics"><div class="preview-metric"><small>Views delivered</small><strong>248K</strong><em>Example performance</em></div><div class="preview-metric"><small>Rewards tracked</small><strong>₹24,800</strong><em>Illustrative spend</em></div></div>
+        <div class="preview-metrics"><div class="preview-metric"><small>Views delivered</small><strong>248K</strong><em>Example performance</em></div><div class="preview-metric"><small>Rewards tracked</small><strong>$24,800</strong><em>Illustrative spend</em></div></div>
         <div class="chart-box"><div class="chart-head"><span>Campaign activity</span><span>Last 7 days</span></div>${chart()}</div>
       </div>
     </section>
@@ -228,8 +241,8 @@ function landing() {
         <div><div class="eyebrow">Earnings calculator</div><h2>What could your content earn?</h2><p>Enter your potential views and campaign rate to calculate an illustrative reward. Actual rewards depend on campaign terms and review.</p></div>
         <div class="calc-controls">
           <div><div class="calc-label"><span>Video views</span><strong id="views-label">50,000</strong></div><input aria-label="Video views" type="range" id="calc-views" min="1000" max="500000" step="1000" value="50000"></div>
-          <div><div class="calc-label"><span>Rate per 1,000 views</span><strong id="rate-label">₹120</strong></div><input aria-label="Rate per 1000 views" type="range" id="calc-rate" min="50" max="500" step="10" value="120"></div>
-          <div class="calc-result"><div><small>Estimated reward</small><strong id="calc-result">₹6,000</strong></div>${icon('wallet', 30)}</div>
+          <div><div class="calc-label"><span>Rate per 1,000 views</span><strong id="rate-label">$120</strong></div><input aria-label="Rate per 1000 views" type="range" id="calc-rate" min="50" max="500" step="10" value="120"></div>
+          <div class="calc-result"><div><small>Estimated reward</small><strong id="calc-result">$6,000</strong></div>${icon('wallet', 30)}</div>
         </div>
       </div>
     </section>
@@ -374,7 +387,7 @@ function workspace() {
         </div>
         <div class="top-actions">
           <button type="button" class="balance-pill" data-go="${balanceGo}" title="${balanceLabel}: ${money(balanceValue)}" aria-label="${balanceLabel}: ${money(balanceValue)}">
-            <span class="balance-ico">₹</span><span class="balance-copy"><small>${balanceLabel}</small><strong>${money(balanceValue)}</strong></span>
+            <span class="balance-ico">$</span><span class="balance-copy"><small>${balanceLabel}</small><strong>${money(balanceValue)}</strong></span>
           </button>
           ${bell}
           <button type="button" class="top-avatar" data-go="settings" aria-label="Account settings" title="Account settings">${esc(initial)}</button>
@@ -901,8 +914,8 @@ function campaignForm(id) {
       <div class="form-group"><label for="camp-category">Category</label><select id="camp-category" name="category">${['Clipping', 'Logo', 'UGC', 'Music'].map(s => '<option ' + (s === c?.category ? 'selected' : '') + '>' + s + '</option>').join('')}</select></div>
       <div class="form-group full"><label for="camp-title">Campaign title</label><input class="field" id="camp-title" name="title" required maxlength="70" value="${p('title')}" placeholder="Create something unforgettable"></div>
       <div class="form-group full"><label for="camp-objective">Objective <span class="optional">(optional)</span></label><input class="field" id="camp-objective" name="objective" maxlength="160" value="${p('objective')}" placeholder="What should this campaign achieve?"></div>
-      <div class="form-group"><label for="camp-rate">Reward / 1K views (₹)</label><input class="field" id="camp-rate" name="rate" type="number" min="1" max="100000" step="1" required value="${p('rate')}" placeholder="120"></div>
-      <div class="form-group"><label for="camp-budget">Total budget (₹)</label><input class="field" id="camp-budget" name="budget" type="number" min="1" max="100000000" step="1" required value="${p('budget')}" placeholder="50000"></div>
+      <div class="form-group"><label for="camp-rate">Reward / 1K views ($)</label><input class="field" id="camp-rate" name="rate" type="number" min="1" max="100000" step="1" required value="${p('rate')}" placeholder="120"></div>
+      <div class="form-group"><label for="camp-budget">Total budget ($)</label><input class="field" id="camp-budget" name="budget" type="number" min="1" max="100000000" step="1" required value="${p('budget')}" placeholder="50000"></div>
       <div class="form-group"><label for="camp-starts">Start date <span class="optional">(optional)</span></label><input class="field" id="camp-starts" name="starts" type="date" value="${p('starts')}"></div>
       <div class="form-group"><label for="camp-ends">End date <span class="optional">(optional)</span></label><input class="field" id="camp-ends" name="ends" type="date" value="${p('ends')}"></div>
       <div class="form-group full"><label>Allowed platforms</label><div class="check-row">${Object.keys(platforms).map(x => '<label><input type="checkbox" name="platforms" value="' + x + '" ' + ((c?.platforms || ['Instagram', 'YouTube']).includes(x) ? 'checked' : '') + '>' + x + '</label>').join('')}</div></div>
@@ -932,7 +945,7 @@ function campaignForm(id) {
     };
     if (!vals.brand || !vals.title || !vals.description || !vals.requirements) return formError('Complete the brand, title, brief and creator rules.');
     if (!ps.length) return formError('Select at least one platform.');
-    if (!Number.isInteger(rate) || rate < 1 || rate > 100000) return formError('Enter a whole-number reward rate between ₹1 and ₹100,000.');
+    if (!Number.isInteger(rate) || rate < 1 || rate > 100000) return formError('Enter a whole-number reward rate between $1 and $100,000.');
     if (!Number.isInteger(budget) || budget < rate) return formError('Budget must be a whole number at least equal to the reward rate.');
     if (c && budget < spent(c)) return formError('Budget cannot be lower than rewards already recorded (' + money(spent(c)) + ').');
     if (vals.starts && vals.ends && vals.starts > vals.ends) return formError('The end date must be on or after the start date.');
@@ -1031,7 +1044,7 @@ function payout() {
   openModal('Request payout', 'Record a request for manual review and transfer.', `
     <div class="modal-info">Available balance: <strong>${money(avail)}</strong><br><small>Requesting moves this amount into “Awaiting transfer” until an administrator approves, rejects or records the manual transfer. No bank details are collected here and no money moves automatically.</small></div>
     <form id="payout-form" class="form-stack" novalidate>
-      <div class="form-group"><label for="amount">Amount (₹)</label><input class="field" id="amount" name="amount" type="number" min="1" max="${avail}" step="1" required value="${avail}"></div>
+      <div class="form-group"><label for="amount">Amount ($)</label><input class="field" id="amount" name="amount" type="number" min="1" max="${avail}" step="1" required value="${avail}"></div>
       <div class="error" id="form-error" role="alert"></div>
       <button type="submit" class="btn primary">Record request</button>
     </form>`);
@@ -1139,7 +1152,7 @@ async function verifyNow() {
 // CSV export (authorized campaign records for the signed-in agency)
 // ---------------------------------------------------------------------------
 function exportCsv() {
-  const rows = [['Campaign', 'Creator', 'Platform', 'Video URL', 'Views', 'Status', 'Reward INR', 'Submitted', 'Review note'],
+  const rows = [['Campaign', 'Creator', 'Platform', 'Video URL', 'Views', 'Status', 'Reward USD', 'Submitted', 'Review note'],
     ...state.submissions.map(s => [findCampaign(s.campaign)?.title, s.creator, s.platform, s.url, s.views, s.status, earnings(s), s.created, s.reason || ''])];
   const csv = rows.map(r => r.map(v => '"' + String(v ?? '').replace(/^[=+@-]/, "'$&").replace(/"/g, '""') + '"').join(',')).join('\n');
   const a = document.createElement('a');

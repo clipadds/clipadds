@@ -44,7 +44,7 @@ try {
   await waitForServer();
   console.log('Local HTTP adapter');
   await check('serves the app shell, styles, scripts, assets and the admin page', async () => {
-    for (const path of ['/', '/index.html', '/style.css', '/marketing.css', '/app.js', '/marketing.js', '/admin', '/admin.js', '/assets/mark.svg', '/assets/creators.webp', '/assets/formats.webp']) {
+    for (const path of ['/', '/index.html', '/style.css', '/marketing.css', '/app.js', '/marketing.js', '/local-api.js', '/admin', '/admin.js', '/assets/mark.svg', '/assets/creators.webp', '/assets/formats.webp']) {
       const r = await fetch(origin + path);
       assert.equal(r.status, 200, path + ' should return 200');
     }

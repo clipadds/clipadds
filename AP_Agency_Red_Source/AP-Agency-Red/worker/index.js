@@ -1,7 +1,7 @@
 // Clipadds API — shared by the local Node adapter (scripts/dev.mjs) and the Cloudflare Worker.
 //
 // Ground rules:
-//  - Every monetary amount is an integer number of INR rupees (matching the existing schema/data).
+//  - Every monetary amount is an integer number of USD dollars (matching the existing schema/data).
 //  - Rewards are always calculated on the server from campaign rate * eligible views.
 //  - Wallet balances come from the append-only ledger_entries table, never from client input.
 //  - Payment provider execution is NOT enabled. Payouts move only through audited manual steps.
@@ -373,8 +373,8 @@ async function reviewSubmission(env, u, b) {
     // The UPDATE is the single gate: pending only, owned campaign, not suspended/archived, and within budget.
     dbp(env, `UPDATE submissions SET views=?, reward=CAST(ROUND(?*(SELECT rate FROM campaigns WHERE id=submissions.campaign)/1000.0) AS INTEGER), status='Approved', approved_at=?, reviewed_at=?, reviewed_by=?, review_reason=?, updated=? WHERE id=? AND status='Pending' AND EXISTS (SELECT 1 FROM campaigns c WHERE c.id=submissions.campaign AND c.owner=? AND c.status<>'Archived' AND c.moderation='Normal' AND CAST(ROUND(?*c.rate/1000.0) AS INTEGER)+COALESCE((SELECT SUM(s.reward) FROM submissions s WHERE s.campaign=c.id AND s.status='Approved'),0)<=c.budget)`, v, v, day(), stamp, u.id, note, stamp, sid, u.id, v),
     dbp(env, "INSERT INTO submission_reviews(id,submission_id,reviewer_id,decision,views,reward,reason,created) SELECT ?, s.id, ?, 'Approved', s.views, s.reward, ?, ? FROM submissions s WHERE s.id=? AND s.status='Approved' AND s.reviewed_at=? AND s.reviewed_by=? AND s.reward=? AND NOT EXISTS (SELECT 1 FROM submission_reviews r WHERE r.submission_id=s.id)", id('sr'), u.id, note, stamp, sid, stamp, u.id, reward),
-    dbp(env, "INSERT INTO ledger_entries(id,user_id,type,amount,currency,ref_id,note,created) SELECT ?, s.creator_id, 'reward', s.reward, 'INR', s.id, 'Approved reward', ? FROM submissions s WHERE s.id=? AND s.status='Approved' AND s.reviewed_at=? AND s.reviewed_by=? AND s.reward=? AND s.reward>0 AND NOT EXISTS (SELECT 1 FROM ledger_entries l WHERE l.type='reward' AND l.ref_id=s.id)", id('le'), stamp, sid, stamp, u.id, reward),
-    dbp(env, "INSERT INTO notifications(id,user_id,title,body,link,read,created) SELECT ?, s.creator_id, 'Submission approved', ?, '#app/earnings', 0, ? FROM submissions s WHERE s.id=? AND s.status='Approved' AND s.reviewed_at=? AND s.reviewed_by=? AND s.reward=?", id('n'), 'Eligible views recorded: ' + v + '. Reward recorded: ₹' + reward + '.', stamp, sid, stamp, u.id, reward)
+    dbp(env, "INSERT INTO ledger_entries(id,user_id,type,amount,currency,ref_id,note,created) SELECT ?, s.creator_id, 'reward', s.reward, 'USD', s.id, 'Approved reward', ? FROM submissions s WHERE s.id=? AND s.status='Approved' AND s.reviewed_at=? AND s.reviewed_by=? AND s.reward=? AND s.reward>0 AND NOT EXISTS (SELECT 1 FROM ledger_entries l WHERE l.type='reward' AND l.ref_id=s.id)", id('le'), stamp, sid, stamp, u.id, reward),
+    dbp(env, "INSERT INTO notifications(id,user_id,title,body,link,read,created) SELECT ?, s.creator_id, 'Submission approved', ?, '#app/earnings', 0, ? FROM submissions s WHERE s.id=? AND s.status='Approved' AND s.reviewed_at=? AND s.reviewed_by=? AND s.reward=?", id('n'), 'Eligible views recorded: ' + v + '. Reward recorded: $' + reward + '.', stamp, sid, stamp, u.id, reward)
   ]);
   if (!changed(results[0])) fail(409, 'This submission could not be approved. It may have already been reviewed, belong to another agency, sit in a suspended or archived campaign, or exceed the remaining campaign budget.');
 }
@@ -386,7 +386,7 @@ async function requestPayout(env, u, b) {
   const amount = int(b.amount, 1, 100000000), pid = id('CL'), d = day(), stamp = iso();
   const results = await batch(env, [
     dbp(env, `INSERT INTO payouts(id,user_id,amount,status,created,updated) SELECT ?,?,?,'Requested',?,? WHERE ?<=COALESCE((SELECT ${ledgerSum} FROM ledger_entries WHERE user_id=?),0)`, pid, u.id, amount, d, stamp, amount, u.id),
-    dbp(env, "INSERT INTO ledger_entries(id,user_id,type,amount,currency,ref_id,note,created) SELECT ?, p.user_id, 'payout_requested', p.amount, 'INR', p.id, 'Payout requested', ? FROM payouts p WHERE p.id=? AND NOT EXISTS (SELECT 1 FROM ledger_entries l WHERE l.type='payout_requested' AND l.ref_id=p.id)", id('le'), stamp, pid)
+    dbp(env, "INSERT INTO ledger_entries(id,user_id,type,amount,currency,ref_id,note,created) SELECT ?, p.user_id, 'payout_requested', p.amount, 'USD', p.id, 'Payout requested', ? FROM payouts p WHERE p.id=? AND NOT EXISTS (SELECT 1 FROM ledger_entries l WHERE l.type='payout_requested' AND l.ref_id=p.id)", id('le'), stamp, pid)
   ]);
   if (!changed(results[0])) fail(409, 'Requested amount exceeds your recorded available balance.');
 }
@@ -462,7 +462,7 @@ async function adminAction(req, env, b) {
     requireReason();
     const results = await batch(env, [
       dbp(env, "UPDATE payouts SET status='Rejected', note=?, updated=?, processed_by=?, processed_at=? WHERE id=? AND status IN ('Requested','Approved')", reason, stamp, actor, stamp, tid),
-      dbp(env, "INSERT INTO ledger_entries(id,user_id,type,amount,currency,ref_id,note,created) SELECT ?, p.user_id, 'payout_rejected', p.amount, 'INR', p.id, ?, ? FROM payouts p WHERE p.id=? AND p.status='Rejected' AND p.processed_at=? AND p.processed_by=? AND NOT EXISTS (SELECT 1 FROM ledger_entries l WHERE l.type='payout_rejected' AND l.ref_id=p.id)", id('le'), 'Payout request rejected', stamp, tid, stamp, actor),
+      dbp(env, "INSERT INTO ledger_entries(id,user_id,type,amount,currency,ref_id,note,created) SELECT ?, p.user_id, 'payout_rejected', p.amount, 'USD', p.id, ?, ? FROM payouts p WHERE p.id=? AND p.status='Rejected' AND p.processed_at=? AND p.processed_by=? AND NOT EXISTS (SELECT 1 FROM ledger_entries l WHERE l.type='payout_rejected' AND l.ref_id=p.id)", id('le'), 'Payout request rejected', stamp, tid, stamp, actor),
       dbp(env, "INSERT INTO audit_logs(id,actor,action,target_type,target_id,detail,created) SELECT ?,?,'payout.reject','payout',p.id,?,? FROM payouts p WHERE p.id=? AND p.status='Rejected' AND p.processed_at=? AND p.processed_by=?", id('a'), actor, 'Reason: ' + reason, stamp, tid, stamp, actor),
       dbp(env, "INSERT INTO notifications(id,user_id,title,body,link,read,created) SELECT ?, p.user_id, 'Payout request rejected', ?, '#app/earnings', 0, ? FROM payouts p WHERE p.id=? AND p.status='Rejected' AND p.processed_at=? AND p.processed_by=?", id('n'), 'Reason: ' + reason + '. The held amount is available again.', stamp, tid, stamp, actor)
     ]);
@@ -473,7 +473,7 @@ async function adminAction(req, env, b) {
     if (ref.length < 5) fail(400, 'Enter the manual transfer reference (at least 5 characters).');
     const results = await batch(env, [
       dbp(env, "UPDATE payouts SET status='Paid', note=CASE WHEN note<>'' THEN note || ' · Transfer ref: ' || ? ELSE 'Transfer ref: ' || ? END, updated=?, processed_by=?, processed_at=? WHERE id=? AND status='Approved'", ref, ref, stamp, actor, stamp, tid),
-      dbp(env, "INSERT INTO ledger_entries(id,user_id,type,amount,currency,ref_id,note,created) SELECT ?, p.user_id, 'payout_paid', p.amount, 'INR', p.id, ?, ? FROM payouts p WHERE p.id=? AND p.status='Paid' AND p.processed_at=? AND p.processed_by=? AND NOT EXISTS (SELECT 1 FROM ledger_entries l WHERE l.type='payout_paid' AND l.ref_id=p.id)", id('le'), 'Manual transfer ref: ' + ref, stamp, tid, stamp, actor),
+      dbp(env, "INSERT INTO ledger_entries(id,user_id,type,amount,currency,ref_id,note,created) SELECT ?, p.user_id, 'payout_paid', p.amount, 'USD', p.id, ?, ? FROM payouts p WHERE p.id=? AND p.status='Paid' AND p.processed_at=? AND p.processed_by=? AND NOT EXISTS (SELECT 1 FROM ledger_entries l WHERE l.type='payout_paid' AND l.ref_id=p.id)", id('le'), 'Manual transfer ref: ' + ref, stamp, tid, stamp, actor),
       dbp(env, "INSERT INTO audit_logs(id,actor,action,target_type,target_id,detail,created) SELECT ?,?,'payout.mark_paid','payout',p.id,?,? FROM payouts p WHERE p.id=? AND p.status='Paid' AND p.processed_at=? AND p.processed_by=?", id('a'), actor, 'Manual transfer recorded. Reference: ' + ref, stamp, tid, stamp, actor),
       dbp(env, "INSERT INTO notifications(id,user_id,title,body,link,read,created) SELECT ?, p.user_id, 'Payout marked as paid', ?, '#app/earnings', 0, ? FROM payouts p WHERE p.id=? AND p.status='Paid' AND p.processed_at=? AND p.processed_by=?", id('n'), 'A manual transfer was recorded as completed. Transfer reference: ' + ref + '.', stamp, tid, stamp, actor)
     ]);

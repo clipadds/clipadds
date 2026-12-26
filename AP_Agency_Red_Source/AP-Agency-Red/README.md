@@ -28,6 +28,10 @@ Open http://localhost:3000 in Chrome. `npm run dev` watches for file changes; `n
 
 There are no third-party packages for SQLite development, so `npm install` is not needed unless you use Supabase (see below). Old browser-local prototype data is not migrated.
 
+### Static-only hosting fallback
+
+If the frontend is deployed to a static host (where `/api/*` returns 404 or is unreachable), `public/local-api.js` takes over automatically. Registration, sign-in, email verification, campaign creation, joining, submissions, reviews, payouts and inquiries then work in the browser with data stored in that browser's `localStorage` (key `clipadds_local_db_v2`). When the real Node/Worker API is available, it is always used instead; the fallback never replaces the server backend in local development or on a full-stack deployment.
+
 ### Supabase (PostgreSQL) database
 
 The API can run against a Supabase project instead of the local SQLite file. Supabase is used as the Postgres database only: the app keeps its own auth, sessions and pages, and the local SQLite default stays available.
@@ -127,6 +131,7 @@ Clipadds/
   public/
     index.html           App shell (theme-color, script order)
     app.js               SPA: landing, auth, verification, workspaces, campaign wizard, reviews, earnings, notifications
+    local-api.js         Browser-local fallback API used only when /api/* is unavailable on a static host
     marketing.js         Marketing pages, geo planning map, FAQ and platform rules pages
     style.css            Theme, animations, dashboard and new workflow/admin styles
     marketing.css        Marketing page, solutions, format and geo styles
@@ -213,7 +218,7 @@ Rate limits (stored in `limits`, keyed by SHA-256 hashes): sign-up/sign-in 25 pe
   - `available` = earned − held − paid
 - Approvals, payout requests and admin actions use `env.DB.batch([...])` with conditional `INSERT … SELECT … WHERE …` statements so the guard and the write commit atomically (no double approval, no double payout, no over-budget reward, no duplicate ledger entry).
 - Multi-statement batches run inside `BEGIN IMMEDIATE … COMMIT` (with rollback on error) in the local adapter. Applied migrations are tracked in `_local_migrations`.
-- Amounts remain integer INR rupees. Existing `created` columns that used `YYYY-MM-DD` are kept; new timestamps are ISO-8601 strings.
+- Amounts remain integer USD dollars. Existing `created` columns that used `YYYY-MM-DD` are kept; new timestamps are ISO-8601 strings.
 - The local SQLite file, the Supabase Postgres database and a hosted Cloudflare D1 database are separate stores. Nothing in this repository connects to or modifies a live site or anyone else's production data.
 
 ## Limitations and later stages (not implemented here)
