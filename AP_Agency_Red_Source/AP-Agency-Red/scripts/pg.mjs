@@ -166,6 +166,18 @@ export function createPgliteBinding(pglite) {
   };
 }
 
+// Supabase/Vercel URLs often include ?sslmode=require. Recent pg-connection-string
+// treats that as verify-full and overrides our explicit ssl options, which fails
+// against Supabase's certificate chain. Remove URL-level SSL parameters so the
+// Pool's own ssl setting below is authoritative.
+export function sanitizePgUrl(connectionString) {
+  const url = new URL(connectionString);
+  for (const key of ['sslmode', 'ssl', 'uselibpqcompat', 'sslrootcert', 'sslcert', 'sslkey', 'sslpassword', 'sslnegotiation']) {
+    url.searchParams.delete(key);
+  }
+  return url.toString();
+}
+
 // Opens a pooled Supabase connection. The connection string should be the
 // Session pooler URI (port 5432) from Project Settings -> Connect.
 export async function openPg(connectionString, { max = 5, connectionTimeoutMillis = 10000, idleTimeoutMillis = 10000 } = {}) {
@@ -179,7 +191,13 @@ export async function openPg(connectionString, { max = 5, connectionTimeoutMilli
   types.setTypeParser(20, value => (value === null ? null : Number(value))); // int8
   const host = new URL(connectionString).hostname;
   const local = host === 'localhost' || host === '127.0.0.1' || host === '::1';
-  const pool = new Pool({ connectionString, max, ssl: local ? undefined : { rejectUnauthorized: false }, connectionTimeoutMillis, idleTimeoutMillis });
+  const pool = new Pool({
+    connectionString: sanitizePgUrl(connectionString),
+    max,
+    ssl: local ? undefined : { rejectUnauthorized: false },
+    connectionTimeoutMillis,
+    idleTimeoutMillis
+  });
   pool.on('error', error => console.error('Postgres pool error:', error.message));
   await pool.query('SELECT 1');
   return pool;
