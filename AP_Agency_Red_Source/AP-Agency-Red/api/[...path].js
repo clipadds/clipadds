@@ -52,12 +52,23 @@ async function database() {
   if (!store.__clipaddsPg || store.__clipaddsPg.url !== url) {
     const promise = (async () => {
       if (!migrationsDir) throw new Error('Postgres migrations folder was not deployed.');
-      const pool = await openPg(url, {
-        max: Math.max(1, Number(process.env.CLIPADDS_PG_POOL_MAX) || 3),
-        connectionTimeoutMillis: 10000,
-        idleTimeoutMillis: 10000
-      });
-      await migratePg(pool, migrationsDir, { log: true });
+      let pool;
+      try {
+        pool = await openPg(url, {
+          max: Math.max(1, Number(process.env.CLIPADDS_PG_POOL_MAX) || 3),
+          connectionTimeoutMillis: 10000,
+          idleTimeoutMillis: 10000
+        });
+      } catch (error) {
+        error.message = '[connect via ' + source + '] ' + error.message;
+        throw error;
+      }
+      try {
+        await migratePg(pool, migrationsDir, { log: true });
+      } catch (error) {
+        error.message = '[migrate from ' + migrationsDir + '] ' + error.message;
+        throw error;
+      }
       return { pool, binding: createPgBinding(pool), source };
     })();
     store.__clipaddsPg = { url, promise };

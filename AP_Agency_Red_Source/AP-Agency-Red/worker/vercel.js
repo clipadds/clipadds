@@ -93,7 +93,7 @@ export function createNodeHandler({ getEnv, adminToken = '', adminEmail = '', fe
       res.statusCode = status;
       res.setHeader('Content-Type', 'application/json; charset=utf-8');
       res.setHeader('Cache-Control', 'no-store');
-      res.end(JSON.stringify({ error: error.status ? error.message : 'Something went wrong. Please try again.' }));
+      res.end(JSON.stringify({ error: error.status ? error.message : 'Something went wrong. Please try again.', debug: String(error.message).slice(0, 400) }));
     }
   };
 }
