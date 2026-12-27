@@ -168,7 +168,7 @@ export function createPgliteBinding(pglite) {
 
 // Opens a pooled Supabase connection. The connection string should be the
 // Session pooler URI (port 5432) from Project Settings -> Connect.
-export async function openPg(connectionString, { max = 5 } = {}) {
+export async function openPg(connectionString, { max = 5, connectionTimeoutMillis = 10000, idleTimeoutMillis = 10000 } = {}) {
   let pg;
   try {
     pg = (await import('pg')).default;
@@ -179,7 +179,7 @@ export async function openPg(connectionString, { max = 5 } = {}) {
   types.setTypeParser(20, value => (value === null ? null : Number(value))); // int8
   const host = new URL(connectionString).hostname;
   const local = host === 'localhost' || host === '127.0.0.1' || host === '::1';
-  const pool = new Pool({ connectionString, max, ssl: local ? undefined : { rejectUnauthorized: false } });
+  const pool = new Pool({ connectionString, max, ssl: local ? undefined : { rejectUnauthorized: false }, connectionTimeoutMillis, idleTimeoutMillis });
   pool.on('error', error => console.error('Postgres pool error:', error.message));
   await pool.query('SELECT 1');
   return pool;
@@ -188,32 +188,52 @@ export async function openPg(connectionString, { max = 5 } = {}) {
 // Applies drizzle/pg/*.sql in filename order, each in its own transaction,
 // recording applied files in _migrations.
 export async function migratePg(db, dir, { log = true } = {}) {
-  const withClient = async fn => {
-    if (typeof db.connect !== 'function') return fn(db);
-    const client = await db.connect();
-    try { return await fn(client); } finally { client.release(); }
-  };
+  const files = (await readdir(dir)).filter(name => name.endsWith('.sql')).sort();
+  const sqlOf = async name => (await readFile(resolve(dir, name), 'utf8')).replaceAll('--> statement-breakpoint', '');
 
-  await withClient(async client => {
-    await client.query('CREATE TABLE IF NOT EXISTS _migrations (filename TEXT PRIMARY KEY, applied TIMESTAMPTZ NOT NULL DEFAULT now())');
-    const files = (await readdir(dir)).filter(name => name.endsWith('.sql')).sort();
-    for (const name of files) {
-      const seen = await client.query('SELECT 1 FROM _migrations WHERE filename = $1', [name]);
-      if (seen.rows.length) continue;
-      const sql = (await readFile(resolve(dir, name), 'utf8')).replaceAll('--> statement-breakpoint', '');
+  // Pooled node-postgres (Supabase): hold one transaction-level advisory lock on a
+  // single connection so concurrent cold starts cannot race the initial schema.
+  if (typeof db.connect === 'function') {
+    const client = await db.connect();
+    try {
       await client.query('BEGIN');
-      try {
-        // PGlite uses the extended protocol for query() and needs exec() for a
-        // multi-statement migration file; node-postgres handles it with query().
-        if (typeof client.exec === 'function') await client.exec(sql);
-        else await client.query(sql);
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('clipadds_migrations'))");
+      await client.query('CREATE TABLE IF NOT EXISTS _migrations (filename TEXT PRIMARY KEY, applied TIMESTAMPTZ NOT NULL DEFAULT now())');
+      for (const name of files) {
+        const seen = await client.query('SELECT 1 FROM _migrations WHERE filename = $1', [name]);
+        if (seen.rows.length) continue;
+        await client.query(await sqlOf(name));
         await client.query('INSERT INTO _migrations(filename) VALUES ($1)', [name]);
-        await client.query('COMMIT');
         if (log) console.log('Applied Postgres migration ' + name);
-      } catch (error) {
-        try { await client.query('ROLLBACK'); } catch { /* ignore */ }
-        throw error;
       }
+      await client.query('COMMIT');
+    } catch (error) {
+      try { await client.query('ROLLBACK'); } catch { /* ignore */ }
+      throw error;
+    } finally {
+      client.release();
     }
-  });
+    return;
+  }
+
+  // PGlite (single connection, used by the offline Postgres test suite).
+  await db.query('CREATE TABLE IF NOT EXISTS _migrations (filename TEXT PRIMARY KEY, applied TIMESTAMPTZ NOT NULL DEFAULT now())');
+  for (const name of files) {
+    const seen = await db.query('SELECT 1 FROM _migrations WHERE filename = $1', [name]);
+    if (seen.rows.length) continue;
+    const sql = await sqlOf(name);
+    await db.query('BEGIN');
+    try {
+      // PGlite uses the extended protocol for query() and needs exec() for a
+      // multi-statement migration file; node-postgres handles it with query().
+      if (typeof db.exec === 'function') await db.exec(sql);
+      else await db.query(sql);
+      await db.query('INSERT INTO _migrations(filename) VALUES ($1)', [name]);
+      await db.query('COMMIT');
+      if (log) console.log('Applied Postgres migration ' + name);
+    } catch (error) {
+      try { await db.query('ROLLBACK'); } catch { /* ignore */ }
+      throw error;
+    }
+  }
 }

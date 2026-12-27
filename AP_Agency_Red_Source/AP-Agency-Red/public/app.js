@@ -790,7 +790,7 @@ function verifyModal(link, onClose) {
   verifyCallback = onClose || null;
   const note = 'Email delivery is not connected in this environment, so the single-use verification link is shown here instead of being emailed. It expires in 24 hours.';
   const body = '<p class="modal-text">Confirm the email address for <strong>' + esc(state.profile.email) + '</strong> to unlock campaigns, submissions and payouts.</p>' +
-    (link ? linkBox(link, 'Local development verification link', note) : notice('Email delivery is not connected in this environment, so the link could not be sent automatically. Email delivery is a later stage; an administrator can still assist with verification.')) +
+    (link ? linkBox(link, 'Verification link', note) : notice('Email delivery is not connected in this environment, so the link could not be sent automatically. Email delivery is a later stage; an administrator can still assist with verification.')) +
     '<div class="form-actions">' +
       '<button type="button" class="btn outline" data-action="verifyLater">Later</button>' +
       (link ? '<button type="button" class="btn primary" data-action="verifyNow">Verify email now</button>' : '') +

@@ -221,25 +221,21 @@ function showUnlock(message) {
   token = '';
   try { sessionStorage.removeItem(STORAGE_KEY); sessionStorage.removeItem(LEGACY_STORAGE_KEY); } catch { /* ignore */ }
   closeModal();
-  if (!isLocal) {
-    main.innerHTML = '<div class="panel admin-unlock"><h2>Owner sign-in required</h2>' +
-      '<p>Only the verified site owner can access administration. ' + (message ? esc(message) : 'Sign in with the owner account to continue.') + '</p>' +
-      '<a class="btn primary" target="_top" href="/signin-with-chatgpt?return_to=%2Fadmin">Sign in as owner</a></div>';
-    return;
-  }
-  main.innerHTML = '<div class="panel admin-unlock"><h2>Local owner access</h2>' +
-    '<p>Enter the local admin token from the terminal where the dev server is running (<code>CLIPADDS_LOCAL_ADMIN_TOKEN</code>). ' + (message ? esc(message) : 'The token must be at least 24 characters.') + '</p>' +
+  main.innerHTML = '<div class="panel admin-unlock"><h2>Owner access</h2>' +
+    '<p>Enter the admin token configured for this ' + (isLocal ? 'local server' : 'deployment') +
+      ' (<code>' + (isLocal ? 'CLIPADDS_LOCAL_ADMIN_TOKEN' : 'CLIPADDS_ADMIN_TOKEN') + '</code>). ' +
+      (message ? esc(message) : 'The token must be at least 24 characters.') + '</p>' +
     '<form id="owner-form" class="form-stack">' +
-      '<div class="form-group"><label for="owner-token">Local admin token</label><input class="field" id="owner-token" type="password" autocomplete="off" required minlength="24" placeholder="Paste the local admin token"></div>' +
+      '<div class="form-group"><label for="owner-token">Admin token</label><input class="field" id="owner-token" type="password" autocomplete="off" required minlength="24" placeholder="Paste the admin token"></div>' +
       '<div class="error" id="owner-error" role="alert"></div>' +
       '<button class="btn primary" type="submit">Unlock owner panel</button>' +
     '</form>' +
-    '<p class="admin-detail" style="margin-top:14px">The token is stored for this browser tab only and sent as the <code>X-Clipadds-Local-Admin</code> header. The local adapter exchanges a valid token for the owner identity on <code>/api/admin*</code> requests; this flow is not used on the hosted site.</p></div>';
+    '<p class="admin-detail" style="margin-top:14px">The token is stored for this browser tab only and sent as the <code>X-Clipadds-Local-Admin</code> header. The server exchanges a valid token for the owner identity on <code>/api/admin*</code> requests.</p></div>';
   const form = document.getElementById('owner-form');
   form.onsubmit = e => {
     e.preventDefault();
     const value = document.getElementById('owner-token').value.trim();
-    if (value.length < 24) { document.getElementById('owner-error').textContent = 'The local admin token must be at least 24 characters.'; return; }
+    if (value.length < 24) { document.getElementById('owner-error').textContent = 'The admin token must be at least 24 characters.'; return; }
     token = value;
     try { sessionStorage.setItem(STORAGE_KEY, token); sessionStorage.removeItem(LEGACY_STORAGE_KEY); } catch { /* ignore */ }
     load();

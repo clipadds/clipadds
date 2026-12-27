@@ -1,0 +1,83 @@
+// Vercel serverless API: /api/* -> shared Worker API backed by Supabase Postgres.
+// Environment variables from the Vercel Supabase integration are read at runtime.
+import { existsSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createNodeHandler } from '../worker/vercel.js';
+import { createPgBinding, migratePg, openPg } from '../scripts/pg.mjs';
+
+const migrationCandidates = [
+  fileURLToPath(new URL('../drizzle/pg', import.meta.url)),
+  resolve(process.cwd(), 'drizzle', 'pg'),
+  resolve(process.cwd(), 'AP_Agency_Red_Source', 'AP-Agency-Red', 'drizzle', 'pg')
+];
+const migrationsDir = migrationCandidates.find(dir => existsSync(dir));
+
+const URL_VARIABLES = [
+  'POSTGRES_URL',
+  'POSTGRES_PRISMA_URL',
+  'POSTGRES_URL_NON_POOLING',
+  'SUPABASE_DB_URL',
+  'SUPABASE_POSTGRES_URL',
+  'DATABASE_URL'
+];
+
+function databaseConfig() {
+  for (const name of URL_VARIABLES) {
+    const value = process.env[name];
+    if (typeof value === 'string' && /^postgres(?:ql)?:\/\//i.test(value.trim())) {
+      return { url: value.trim(), source: name };
+    }
+  }
+  const host = process.env.POSTGRES_HOST;
+  const user = process.env.POSTGRES_USER;
+  const password = process.env.POSTGRES_PASSWORD;
+  const database = process.env.POSTGRES_DATABASE;
+  if (host && user && password && database) {
+    const url = new URL('postgresql://localhost');
+    url.hostname = host;
+    url.username = user;
+    url.password = password;
+    url.pathname = '/' + database;
+    return { url: url.toString(), source: 'POSTGRES_HOST/POSTGRES_USER/POSTGRES_PASSWORD/POSTGRES_DATABASE' };
+  }
+  const error = new Error('Database is not configured. Connect Supabase to this Vercel project so POSTGRES_URL is available, then redeploy.');
+  error.status = 503;
+  throw error;
+}
+
+async function database() {
+  const { url, source } = databaseConfig();
+  const store = globalThis;
+  if (!store.__clipaddsPg || store.__clipaddsPg.url !== url) {
+    const promise = (async () => {
+      if (!migrationsDir) throw new Error('Postgres migrations folder was not deployed.');
+      const pool = await openPg(url, {
+        max: Math.max(1, Number(process.env.CLIPADDS_PG_POOL_MAX) || 3),
+        connectionTimeoutMillis: 10000,
+        idleTimeoutMillis: 10000
+      });
+      await migratePg(pool, migrationsDir, { log: true });
+      return { pool, binding: createPgBinding(pool), source };
+    })();
+    store.__clipaddsPg = { url, promise };
+    promise.catch(() => { if (store.__clipaddsPg && store.__clipaddsPg.promise === promise) store.__clipaddsPg = null; });
+  }
+  return store.__clipaddsPg.promise;
+}
+
+async function getEnv() {
+  const { binding } = await database();
+  const adminEmail = process.env.CLIPADDS_ADMIN_EMAIL || process.env.AP_ADMIN_EMAIL || 'owner@clipadds.local';
+  return {
+    DB: binding,
+    CLIPADDS_ADMIN_EMAIL: adminEmail,
+    CLIPADDS_SHOW_VERIFY_LINK: process.env.CLIPADDS_SHOW_VERIFY_LINK ?? '1',
+    CLIPADDS_DEV_EMAIL_LINKS: process.env.CLIPADDS_DEV_EMAIL_LINKS === '1' ? '1' : '0'
+  };
+}
+
+const adminToken = process.env.CLIPADDS_ADMIN_TOKEN || process.env.CLIPADDS_LOCAL_ADMIN_TOKEN || process.env.AP_LOCAL_ADMIN_TOKEN || '';
+const adminEmail = process.env.CLIPADDS_ADMIN_EMAIL || process.env.AP_ADMIN_EMAIL || 'owner@clipadds.local';
+
+export default createNodeHandler({ getEnv, adminToken, adminEmail });

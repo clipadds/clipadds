@@ -30,7 +30,16 @@ There are no third-party packages for SQLite development, so `npm install` is no
 
 ### Static-only hosting fallback
 
-If the frontend is deployed to a static host (where `/api/*` returns 404 or is unreachable), `public/local-api.js` takes over automatically. Registration, sign-in, email verification, campaign creation, joining, submissions, reviews, payouts and inquiries then work in the browser with data stored in that browser's `localStorage` (key `clipadds_local_db_v2`). When the real Node/Worker API is available, it is always used instead; the fallback never replaces the server backend in local development or on a full-stack deployment.
+If the frontend is deployed without a working API (where `/api/*` returns 404 or is unreachable), `public/local-api.js` takes over automatically. Registration, sign-in, email verification, campaign creation, joining, submissions, reviews, payouts and inquiries then work in the browser with data stored in that browser's `localStorage` (key `clipadds_local_db_v2`). When the real Node/Worker API is available, it is always used instead; the fallback never replaces the server backend in local development or on a full-stack deployment.
+
+### Vercel deployment with Supabase
+
+When this repository is deployed on Vercel with the Supabase integration connected, `api/[...path].js` runs the same `worker/index.js` API as a Vercel serverless function against Supabase Postgres. The function reads the integration's `POSTGRES_URL` (also accepts `POSTGRES_PRISMA_URL`, `POSTGRES_URL_NON_POOLING`, `SUPABASE_DB_URL`, `DATABASE_URL`, or the `POSTGRES_HOST`/`POSTGRES_USER`/`POSTGRES_PASSWORD`/`POSTGRES_DATABASE` parts), applies `drizzle/pg/*.sql` automatically with an advisory lock on first use, and serves `/api/*` for `clipadds.vercel.app`, `www.clipadds.com` and preview deployments.
+
+Hosted notes:
+- Set `CLIPADDS_ADMIN_EMAIL` and a random `CLIPADDS_ADMIN_TOKEN` (at least 24 characters) in Vercel to unlock `/admin` with the token form. `/admin` is rewritten to `/admin.html`; owner actions are still audited in Postgres.
+- Email delivery is not connected. By default the hosted API returns the single-use verification link after sign-up/resend so new accounts can verify, while password-reset links are never returned. Set `CLIPADDS_SHOW_VERIFY_LINK=0` to hide verification links once real email delivery exists. Never set `CLIPADDS_DEV_EMAIL_LINKS=1` on a public deployment.
+- If the database is not configured, `/api/*` returns a JSON 503 error instead of silently using browser-local storage.
 
 ### Supabase (PostgreSQL) database
 
@@ -46,7 +55,7 @@ The API can run against a Supabase project instead of the local SQLite file. Sup
    ```
 
    `.env` is loaded automatically by `scripts/dev.mjs` and is gitignored. `DATABASE_URL` is accepted as a fallback name.
-4. Apply the schema: `npm run db:migrate` (runs `drizzle/pg/*.sql`, tracked in `_migrations`). `npm run dev` also applies pending migrations on startup.
+4. Apply the schema: `npm run db:migrate` (runs `drizzle/pg/*.sql`, tracked in `_migrations`). `npm run dev` also applies pending migrations on startup. On Vercel the API applies the same migration automatically on first request.
 5. Start the server: `npm run dev` (or `npm run dev:supabase`). The startup log prints `Database: Supabase Postgres at <host>`.
 
 Notes:
@@ -56,7 +65,8 @@ Notes:
 - Row Level Security is enabled on every table with no policies: the server connects as the project owner and works normally, while the public anon key can read or write nothing. Add policies only if you later query these tables from `supabase-js`.
 - Data in SQLite is separate from Supabase. There is no automatic copy; re-register test accounts or export/import if you need existing local rows.
 - `npm run test:pg` runs the full 31-check backend suite against Postgres using PGlite (Postgres compiled to WASM, offline) — the same tests as `npm test`, on the other driver.
-- The local server still binds `127.0.0.1` and rejects other `Host` headers. Supabase does not host the Node server; for public traffic you still need a host that runs `scripts/dev.mjs` or a Worker with a Postgres driver.
+- `npm run test:vercel` runs the Vercel/Node serverless adapter suite against PGlite (URL/header conversion, cookies, inquiry storage, verify-link mode and owner token bridging).
+- The local server still binds `127.0.0.1` and rejects other `Host` headers. For a public deployment, use Vercel with the Supabase integration (`api/[...path].js`) or host `scripts/dev.mjs` behind a proper reverse proxy; the Cloudflare Worker path still targets D1.
 
 ### Environment variables (local adapter)
 
@@ -70,7 +80,10 @@ Notes:
 | `CLIPADDS_DB_PATH` | Optional path to the SQLite database file (default `data/clipadds.sqlite`). |
 | `CLIPADDS_LOCAL_ADMIN_TOKEN` | Optional owner-panel token, at least 24 characters. A valid token supplied as `X-Clipadds-Local-Admin` becomes the owner identity on `/api/admin*` requests only. |
 | `CLIPADDS_DEV_EMAIL_LINKS` | Forced to `1` by `scripts/dev.mjs`. Makes the API return verification/reset links to the local app because no email provider is connected. Never set this on a public deployment. |
-| `CLIPADDS_ADMIN_EMAIL` | Hosted Worker setting only: the owner sign-in email matched against the `oai-authenticated-user-email` header. The local adapter uses `local-owner@example.invalid`. |
+| `CLIPADDS_ADMIN_EMAIL` | Hosted setting: owner email used for the owner gate. The local adapter uses `local-owner@example.invalid`; Vercel defaults to `owner@clipadds.local` when unset. |
+| `CLIPADDS_ADMIN_TOKEN` | Hosted Vercel owner token (at least 24 characters). Sent by `/admin` as `X-Clipadds-Local-Admin` and exchanged by the serverless adapter for the owner identity on `/api/admin*` requests only. |
+| `POSTGRES_URL` | Set automatically by the Vercel Supabase integration (pooled Postgres connection). The serverless API also accepts `POSTGRES_PRISMA_URL`, `POSTGRES_URL_NON_POOLING`, `SUPABASE_DB_URL` or `DATABASE_URL`. |
+| `CLIPADDS_SHOW_VERIFY_LINK` | Hosted Vercel setting, default `1`: returns the single-use verification link to the signed-in client after sign-up/resend because email delivery is not connected. Set to `0` when email delivery is added. Never affects password-reset links. |
 
 Legacy names (`AP_DB_PATH`, `AP_LOCAL_ADMIN_TOKEN`, `AP_DEV_EMAIL_LINKS`, `AP_ADMIN_EMAIL`) are still read for compatibility with older setups.
 
@@ -140,6 +153,10 @@ Clipadds/
     assets/              Original Clipadds imagery and red brand mark
   worker/
     index.js             Shared API (Cloudflare Worker compatible; local adapter calls fetch)
+  api/
+    [...path].js         Vercel serverless API backed by Supabase Postgres
+  worker/vercel.js       Node/Vercel Request/Response adapter and owner token bridge
+  vercel.json            Vercel function includeFiles (Postgres migrations) and /admin rewrite
   drizzle/
     0000_ap_core.sql     Original core schema
     0001_ap_workflows.sql Additive migration: verification, token, moderation, ledger, notifications, audit, backfills
@@ -171,6 +188,7 @@ Clipadds/
 | `npm run db:migrate` | Apply `drizzle/pg/*.sql` to the Supabase database in `.env`. |
 | `npm test` | Run all three SQLite test suites: backend API, migrations/persistence, HTTP smoke. |
 | `npm run test:pg` | Run the full backend suite against PostgreSQL (offline PGlite, no project needed). |
+| `npm run test:vercel` | Run the Vercel serverless adapter tests against PGlite (also part of `npm test`). |
 | `npm run test:backend` | Isolated in-memory API integration tests (31 checks). |
 | `npm run test:migrations` | Legacy 0000 database upgraded in place, brand notification migration, ledger constraints, file persistence. |
 | `npm run test:http` | Spawns `scripts/dev.mjs` on a temp database and exercises real HTTP, cookies and the admin token bridge. |
@@ -223,10 +241,10 @@ Rate limits (stored in `limits`, keyed by SHA-256 hashes): sign-up/sign-in 25 pe
 
 ## Limitations and later stages (not implemented here)
 
-- **Email delivery:** not connected. Local development returns verification/reset links through `CLIPADDS_DEV_EMAIL_LINKS=1`; a hosted deployment needs an email provider before those links can reach users.
+- **Email delivery:** not connected. Local development returns verification/reset links through `CLIPADDS_DEV_EMAIL_LINKS=1`; the Vercel API returns only the verification link (`CLIPADDS_SHOW_VERIFY_LINK=1`, default) because there is no email provider yet and never exposes reset links. A hosted deployment needs an email provider before those links can be emailed and reset can be self-service.
 - **Payments:** no payment processor, card collection, funding flow or automated payout is connected. Campaigns are unfunded records. Payouts are manual: Requested → Approved → Paid (with a recorded transfer reference) or Rejected.
 - **Social platforms:** no OAuth or API verification. Views, eligible views and geography are entered manually and reviewed by the agency; the geo map and landing/sample figures are labelled illustrative. Platform URLs are validated by HTTPS scheme and domain allow-list, and normalized (fragment removed; query removed except for YouTube).
-- **Database/deployment:** SQLite and Supabase Postgres are both supported by the Node adapter; the Cloudflare Worker path still targets D1. The local server is for development only; it validates the `Host` header, binds `127.0.0.1`, and strips `Secure` from cookies solely for localhost. A production deployment needs a public host, HTTPS, durable hosted storage, real email verification delivery, payment-provider webhooks, and a security/legal review.
-- **Admin identity:** owner access stays tied to the platform-injected owner email header (`CLIPADDS_ADMIN_EMAIL`) or the local dev token. There is no self-assigned admin role, and no admin endpoint deletes records or changes user roles.
+- **Database/deployment:** SQLite and Supabase Postgres are both supported by the Node adapter, and the Vercel serverless adapter (`api/[...path].js`) runs the same API against Supabase Postgres. The Cloudflare Worker path still targets D1. The local server is for development only; it validates the `Host` header, binds `127.0.0.1`, and strips `Secure` from cookies solely for localhost. A production deployment still needs real email delivery, payment-provider webhooks, and a security/legal review.
+- **Admin identity:** owner access stays tied to the platform-injected owner email header (`CLIPADDS_ADMIN_EMAIL`) or an admin token (`CLIPADDS_ADMIN_TOKEN` hosted / `CLIPADDS_LOCAL_ADMIN_TOKEN` local) exchanged by the server adapter. There is no self-assigned admin role, and no admin endpoint deletes records or changes user roles.
 - **Legal pages:** the "Rules & data notice" page is plain-language product documentation, not formal Terms of Service or a Privacy Policy; no support email, registered address or legal entity details are invented. Formal policies and production contact details should be prepared separately.
 - **Open decisions:** which email provider to use, which payment/payout provider (if any) to integrate, whether social OAuth/view verification will be added, and the PostgreSQL cutover plan. Each should be confirmed before implementation; none are presumed here.

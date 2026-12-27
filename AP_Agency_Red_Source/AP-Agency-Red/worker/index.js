@@ -84,7 +84,10 @@ const batch = (env, statements) => env.DB.batch(statements);
 const changed = r => !!r && r.meta && r.meta.changes > 0;
 // SQLite: "UNIQUE constraint failed"; Postgres: SQLSTATE 23505.
 const isUnique = err => !!err && (err.code === '23505' || /UNIQUE/i.test(String(err)));
-const ipOf = req => req.headers.get('CF-Connecting-IP') || 'unknown';
+const ipOf = req => {
+  const forwarded = req.headers.get('x-forwarded-for') || req.headers.get('x-vercel-forwarded-for') || req.headers.get('x-real-ip');
+  return (forwarded ? forwarded.split(',')[0].trim() : '') || req.headers.get('CF-Connecting-IP') || 'unknown';
+};
 
 async function limit(env, key, max, seconds = 900) {
   const timestamp = now(), hashed = await digest(key);
@@ -147,7 +150,11 @@ async function issueToken(env, uid, kind, ttlSeconds) {
   await run(env, 'INSERT INTO auth_tokens(token_hash,user_id,kind,expires,used,created) VALUES(?,?,?,?,0,?)', await digest(raw), uid, kind, now() + ttlSeconds, iso());
   return raw;
 }
-const devLink = (env, kind, token) => (env.CLIPADDS_DEV_EMAIL_LINKS ?? env.AP_DEV_EMAIL_LINKS) === '1' ? '/#/' + kind + '/' + token : null;
+const devLink = (env, kind, token) => {
+  const devLinks = (env.CLIPADDS_DEV_EMAIL_LINKS ?? env.AP_DEV_EMAIL_LINKS) === '1';
+  const verifyLink = kind === 'verify' && env.CLIPADDS_SHOW_VERIFY_LINK === '1';
+  return devLinks || verifyLink ? '/#/' + kind + '/' + token : null;
+};
 
 // ---------- wallet (ledger-derived) ----------
 const ledgerSum = `COALESCE(SUM(CASE type WHEN 'reward' THEN amount WHEN 'payout_requested' THEN -amount WHEN 'payout_rejected' THEN amount WHEN 'payout_paid' THEN -amount ELSE 0 END),0)`;

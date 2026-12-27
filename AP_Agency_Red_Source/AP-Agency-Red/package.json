@@ -10,11 +10,12 @@
     "dev:supabase": "node --watch --experimental-sqlite scripts/dev.mjs",
     "start": "node --experimental-sqlite scripts/dev.mjs",
     "db:migrate": "node scripts/migrate-pg.mjs",
-    "test": "node --experimental-sqlite scripts/test-backend.mjs && node --experimental-sqlite scripts/test-migrations.mjs && node --experimental-sqlite scripts/test-http.mjs",
+    "test": "node --experimental-sqlite scripts/test-backend.mjs && node --experimental-sqlite scripts/test-migrations.mjs && node --experimental-sqlite scripts/test-http.mjs && node scripts/test-vercel.mjs",
     "test:backend": "node --experimental-sqlite scripts/test-backend.mjs",
     "test:migrations": "node --experimental-sqlite scripts/test-migrations.mjs",
     "test:http": "node --experimental-sqlite scripts/test-http.mjs",
-    "test:pg": "node scripts/test-pg.mjs"
+    "test:pg": "node scripts/test-pg.mjs",
+    "test:vercel": "node scripts/test-vercel.mjs"
   },
   "dependencies": {
     "pg": "^8.23.1"

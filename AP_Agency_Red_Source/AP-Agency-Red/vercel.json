@@ -1,0 +1,10 @@
+{
+  "functions": {
+    "api/**": {
+      "includeFiles": "drizzle/pg/**"
+    }
+  },
+  "rewrites": [
+    { "source": "/admin", "destination": "/admin.html" }
+  ]
+}
