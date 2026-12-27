@@ -154,8 +154,10 @@ Clipadds/
   worker/
     index.js             Shared API (Cloudflare Worker compatible; local adapter calls fetch)
   api/
-    [...path].js         Vercel serverless API backed by Supabase Postgres
+    [...path].js         Vercel serverless catch-all for single-segment /api/* routes
+    verify|password|...  Explicit Vercel routes for nested API paths (verify/confirm, admin/action, ...)
   worker/vercel.js       Node/Vercel Request/Response adapter and owner token bridge
+  worker/vercel-api.js   Shared Vercel entry point (Supabase Postgres pool + auto migrations)
   vercel.json            Vercel function includeFiles (Postgres migrations) and /admin rewrite
   drizzle/
     0000_ap_core.sql     Original core schema
