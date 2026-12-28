@@ -75,13 +75,17 @@ async function api(path, body) {
       let data, json = false;
       try { data = await r.json(); json = true; } catch { /* static host or non-JSON response */ }
       if (json) {
-        if (!r.ok) throw Error(data.error || 'Request failed.');
+        if (!r.ok) {
+          if (path === 'auth/google/start' && r.status === 401 && data.error === 'Sign in to continue.') throw Error('The backend is running an older version. Restart the local server, then refresh this page.');
+          throw Error(data.error || 'Request failed.');
+        }
         if (localApiMode) localApiMode = false;
         return data;
       }
       if (![404, 405, 501, 502, 503].includes(r.status)) throw Error('Server is temporarily unavailable.');
     }
   }
+  if (path.startsWith('auth/google/')) throw Error('Google sign-in requires the server. Please try again when the connection is restored.');
   if (!window.ClipaddsLocal) throw Error('Server is temporarily unavailable.');
   localApiMode = true;
   return window.ClipaddsLocal.handle(path, body);
@@ -299,7 +303,22 @@ function goto(page) {
 }
 
 function getRoute() {
+  clearInterval(googleOtpTimer);
   const h = location.hash.slice(1);
+  if (h === 'google-otp') { route = 'home'; googleOtpPage(); return; }
+  if (h === 'google-profile') { route = 'home'; googleProfile(); return; }
+  if (h.startsWith('google-')) {
+    const messages = {
+      'google-cancelled': 'Google sign-in was cancelled. You can try again or use email.',
+      'google-expired': 'Your Google sign-in expired. Please start again.',
+      'google-link-required': 'Sign in to your existing Clipadds account, then open Settings → Link Google. Use the same email address.',
+      'google-error': 'Google sign-in could not be completed. Please try again or use email sign-in.'
+    };
+    history.replaceState(null, '', '#home'); route = 'home'; landing();
+    if (!state.authenticated) start(undefined, 'login');
+    toast(messages[h] || messages['google-error']);
+    return;
+  }
   if (marketingRoutes.includes(h)) { route = 'home'; app.removeAttribute('aria-busy'); renderMarketingPage(h); window.scrollTo({ top: 0, behavior: 'instant' }); return; }
   if (h === 'faq-page') { route = 'home'; renderMarketingPage('faq'); window.scrollTo({ top: 0, behavior: 'instant' }); return; }
   if (h.startsWith('/verify/') || h.startsWith('/reset/')) { renderAuthAction(h); window.scrollTo({ top: 0, behavior: 'instant' }); return; }
@@ -649,7 +668,7 @@ function settings() {
       '<div class="form-group"><label for="profile-email">Email address</label><input class="field" id="profile-email" type="email" readonly value="' + esc(state.profile.email) + '"><div class="verify-row">' + status(verified ? 'Approved' : 'Pending') + '<span>' + (verified ? 'Email verified' : 'Email not verified — verify it to launch or join campaigns, submit posts and request payouts.') + '</span>' + (verified ? '' : button('Verify email', 'verifyEmail', 'outline small')) + '</div></div>' +
       '<div class="form-group"><label for="profile-handle">Creator handle (optional)</label><input class="field" name="handle" id="profile-handle" maxlength="80" value="' + esc(state.profile.creatorHandle) + '"></div>' +
       '<div id="form-error" class="error" role="alert"></div><button class="btn primary" type="submit">Save changes</button>' +
-    '</form></div>';
+    '</form><div class="google-settings">' + (state.profile.googleLinked ? '<strong>' + icon('check', 18) + ' Google account linked</strong>' : googleButton('Link Google', 'googleLink') + '<small>Confirm your current password and choose the Google account with the same email.</small>') + '</div></div>';
 }
 
 function bindPage() {
@@ -696,6 +715,119 @@ const linkBox = (href, label, note) => '<div class="dev-link-box"><strong>' + es
 // ---------------------------------------------------------------------------
 // Authentication: register / sign in / forgot / verification / reset
 // ---------------------------------------------------------------------------
+function googleButton(label = 'Continue with Google', action = 'googleStart') {
+  // Google's four-color G, kept on a neutral surface at its original aspect ratio.
+  return '<button type="button" class="btn google-button fullwidth" data-action="' + action + '"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 48 48"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59C10.05 27.14 9.77 25.6 9.77 24s.28-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24s.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.91-5.8l-7.73-6c-2.15 1.45-4.92 2.3-8.18 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg><span>' + label + '</span></button>';
+}
+
+async function beginGoogle(btn, payload = {}) {
+  if (busy) return;
+  busy = true; btn.disabled = true; btn.classList.add('is-loading');
+  btn.setAttribute('aria-busy', 'true');
+  try {
+    const result = await api('auth/google/start', payload);
+    const target = new URL(result.url);
+    if (target.protocol !== 'https:') throw Error('Invalid sign-in configuration.');
+    location.assign(target.href);
+  } catch (error) {
+    formError(error.message);
+    busy = false; btn.disabled = false; btn.classList.remove('is-loading'); btn.removeAttribute('aria-busy');
+  }
+}
+
+window.addEventListener('pageshow', event => {
+  if (!event.persisted) return;
+  busy = false;
+  document.querySelectorAll('.is-loading').forEach(btn => {
+    btn.disabled = false; btn.classList.remove('is-loading'); btn.removeAttribute('aria-busy');
+  });
+});
+
+function googleLinkModal() {
+  openModal('Link your Google account', 'Confirm your Clipadds password, then choose Google with the same email address.',
+    '<form id="google-link-form" class="form-stack"><label for="google-password">Current password</label><input class="field" id="google-password" type="password" autocomplete="current-password" required maxlength="128"><div id="form-error" class="error" role="alert"></div><button class="btn primary" type="submit">Confirm &amp; link Google</button></form>');
+  $('#google-link-form').onsubmit = e => { e.preventDefault(); beginGoogle(e.target.querySelector('button'), { link: true, password: $('#google-password').value }); };
+}
+
+let googleOtpTimer = null;
+async function googleOtpPage() {
+  if (location.hash !== '#google-otp') return;
+  clearInterval(googleOtpTimer);
+  app.innerHTML = '<div class="auth-page"><section class="auth-card panel" aria-busy="true">Loading email verification…</section></div>';
+  try {
+    const status = await api('auth/google/otp');
+    if (location.hash !== '#google-otp') return;
+    if (status.redirect === '#google-profile') { location.hash = status.redirect; return; }
+    app.innerHTML = '<div class="auth-page"><section class="auth-card panel google-profile">' + brand() +
+      '<h1>Check your email</h1><p class="modal-text">' + (status.error ? 'Verify your Google email to continue.' : 'We sent a 6-digit verification code to') + ' <strong>' + esc(status.email) + '</strong>.</p>' +
+      '<form id="google-otp-form" class="form-stack"><div class="form-group"><label for="google-otp-code">6-digit verification code</label><input class="field google-otp-input" id="google-otp-code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" minlength="6" maxlength="6" required placeholder="000000"><small>The code expires in 10 minutes. Check your spam folder too.</small></div>' +
+      '<div id="form-error" class="error" role="alert">' + esc(status.error || '') + '</div><button class="btn primary fullwidth" type="submit">Verify &amp; continue</button><button class="btn outline fullwidth" id="google-resend" type="button">Resend code</button><a class="btn ghost" href="#home">Back to sign in</a></form></section></div>';
+    const form = $('#google-otp-form'), resend = $('#google-resend');
+    const allowedAt = Date.now() + status.resendAfter * 1000;
+    const countdown = () => {
+      const left = Math.max(0, Math.ceil((allowedAt - Date.now()) / 1000));
+      resend.disabled = left > 0 || busy;
+      resend.textContent = left ? 'Resend code in ' + left + 's' : 'Resend code';
+      if (!left && !busy) clearInterval(googleOtpTimer);
+    };
+    countdown(); googleOtpTimer = setInterval(countdown, 1000);
+    $('#google-otp-code').focus();
+    form.onsubmit = async e => {
+      e.preventDefault(); if (busy) return;
+      const code = String(new FormData(form).get('code') || '').trim();
+      if (!/^\d{6}$/.test(code)) return formError('Enter the 6-digit code sent to your email.');
+      const btn = form.querySelector('button[type=submit]'); busy = true; btn.disabled = true; btn.textContent = 'Verifying…';
+      try {
+        const result = await api('auth/google/otp/verify', { code });
+        await sync();
+        clearInterval(googleOtpTimer);
+        location.hash = result.redirect;
+      } catch (error) { formError(error.message); }
+      finally { busy = false; btn.disabled = false; btn.textContent = 'Verify & continue'; }
+    };
+    resend.onclick = async () => {
+      if (busy || Date.now() < allowedAt) return;
+      busy = true; resend.disabled = true; resend.textContent = 'Sending…';
+      try { await api('auth/google/otp/resend', {}); busy = false; await googleOtpPage(); }
+      catch (error) { busy = false; formError(error.message); countdown(); }
+      finally { busy = false; }
+    };
+  } catch (error) {
+    app.innerHTML = '<div class="auth-page"><section class="auth-card panel"><h1>Unable to verify</h1><p class="modal-text">' + esc(error.message) + '</p><a class="btn primary" href="#home">Back to sign in</a></section></div>';
+  }
+}
+
+async function googleProfile() {
+  app.innerHTML = '<div class="auth-page"><section class="auth-card panel" aria-busy="true">Loading your Google profile…</section></div>';
+  try {
+    const profile = await api('auth/google/profile');
+    if (location.hash !== '#google-profile') return;
+    app.innerHTML = '<div class="auth-page"><section class="auth-card panel google-profile">' + brand() +
+      '<h1>Complete your profile</h1><p class="modal-text">One final step to your Clipadds workspace.</p>' +
+      (profile.avatar ? '<img class="google-avatar" src="' + esc(profile.avatar) + '" alt="Your Google profile picture" referrerpolicy="no-referrer">' : '') +
+      '<form id="google-profile-form" class="form-stack"><div class="form-group"><label for="google-name">Full name</label><input class="field" id="google-name" name="name" autocomplete="name" required maxlength="60" value="' + esc(profile.name) + '"></div>' +
+      '<div class="form-group"><label for="google-email">Verified email</label><input class="field" id="google-email" type="email" readonly value="' + esc(profile.email) + '"><small>This address is verified by Google.</small></div>' +
+      '<div class="form-group"><label for="google-mobile">Mobile number with country code</label><input class="field" id="google-mobile" name="mobile" type="tel" autocomplete="tel" placeholder="+919876543210" required maxlength="16"><small>Include + and your country code, without spaces.</small></div>' +
+      '<div class="form-group"><label for="google-role">Account type</label><select class="field" id="google-role" name="role" required><option value="">Choose your account type</option><option value="creator">Creator</option><option value="agency">Agency / Brand</option></select></div>' +
+      '<label class="google-consent"><input name="terms" type="checkbox" required><span>I agree to the <a href="' + esc(profile.termsUrl) + '" target="_blank" rel="noopener noreferrer">Terms &amp; Conditions</a>.</span></label>' +
+      '<label class="google-consent"><input name="privacy" type="checkbox" required><span>I agree to the <a href="' + esc(profile.privacyUrl) + '" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.</span></label>' +
+      '<div id="form-error" class="error" role="alert"></div><button class="btn primary fullwidth" type="submit">Create my workspace</button><a class="btn ghost" href="#home">Back to home</a></form></section></div>';
+    $('#google-profile-form').onsubmit = async e => {
+      e.preventDefault(); if (busy) return;
+      const f = new FormData(e.target), mobile = String(f.get('mobile') || '').trim();
+      if (!/^\+[1-9]\d{7,14}$/.test(mobile)) return formError('Enter a valid mobile number with country code, for example +919876543210.');
+      const btn = e.target.querySelector('button'); busy = true; btn.disabled = true; btn.textContent = 'Creating your workspace…';
+      try {
+        const result = await api('auth/google/complete', { name: f.get('name'), mobile, role: f.get('role'), terms: f.has('terms'), privacy: f.has('privacy') });
+        await sync(); location.hash = result.redirect;
+      } catch (error) { formError(error.message); }
+      finally { busy = false; btn.disabled = false; btn.textContent = 'Create my workspace'; }
+    };
+  } catch (error) {
+    app.innerHTML = '<div class="auth-page"><section class="auth-card panel"><h1>Unable to continue</h1><p class="modal-text">' + esc(error.message) + '</p><a class="btn primary" href="#home">Back to sign in</a></section></div>';
+  }
+}
+
 function start(role = undefined, view = 'register') {
   if (view === true) view = 'login';
   if (state.authenticated) { goto('overview'); return; }
@@ -707,7 +839,7 @@ function start(role = undefined, view = 'register') {
       '<button type="button" data-action="chooseRole" data-id="creator" class="' + (ui.roleChoice === 'creator' ? 'selected' : '') + '" aria-pressed="' + (ui.roleChoice === 'creator') + '">' + icon('video', 28) + '<strong>I’m a creator</strong><small>Discover campaigns, submit content, track rewards.</small></button>' +
       '<button type="button" data-action="chooseRole" data-id="agency" class="' + (ui.roleChoice === 'agency' ? 'selected' : '') + '" aria-pressed="' + (ui.roleChoice === 'agency') + '">' + icon('brief', 28) + '<strong>I’m a brand / agency</strong><small>Launch campaigns, review content, record rewards.</small></button>' +
     '</div>';
-  const body = roleChooser +
+  const body = googleButton() + '<div class="auth-divider"><span>OR</span></div>' + roleChooser +
     '<form id="start-form" class="form-stack" novalidate>' +
       (login ? '' : '<div class="form-group"><label for="start-name">Your name</label><input class="field" name="name" id="start-name" required maxlength="60" autocomplete="name"></div>') +
       '<div class="form-group"><label for="start-email">Email address</label><input class="field" id="start-email" name="email" required type="email" maxlength="120" autocomplete="email" placeholder="you@example.com"></div>' +
@@ -732,6 +864,7 @@ function start(role = undefined, view = 'register') {
     busy = true; b.disabled = true;
     try {
       const res = await api(login ? 'login' : 'register', payload);
+      if (login && res.otpRequired) { otpModal(res, payload); return; }
       await sync();
       const showVerify = !login && res.devVerifyLink;
       // The hashchange handler normally closes open modals; keep the post-registration
@@ -781,6 +914,57 @@ function forgotModal() {
         : '<p class="success-note">' + icon('check', 18) + ' ' + esc(res.message || 'If an account exists for that email, a reset link has been created.') + '</p>';
     } catch (err) { formError(err.message); }
     finally { busy = false; b.disabled = false; }
+  };
+}
+
+// Sign-in OTP step: the password was accepted, now confirm the 6-digit code sent to the email.
+// On localhost without an email provider configured, the API returns the code as devOtp and it
+// is shown in the dialog (email delivery is not connected) so the flow can be tested offline.
+function otpModal(data, credentials) {
+  let otp = data;
+  const devNote = otp.devOtp
+    ? '<div class="dev-link-box"><strong>Local development code</strong><span>Email delivery is not connected here, so the code is shown in the app instead of being emailed.</span><span style="font-size:24px;font-weight:700;letter-spacing:6px">' + esc(otp.devOtp) + '</span></div>'
+    : '';
+  const intro = otp.devOtp
+    ? '<p class="modal-text">Verify <strong>' + esc(credentials.email) + '</strong> with the 6-digit code below. It expires in 10 minutes.</p>'
+    : '<p class="modal-text">We sent a 6-digit verification code to <strong>' + esc(credentials.email) + '</strong>. It expires in 10 minutes.</p>';
+  const body = intro + devNote +
+    '<form id="otp-form" class="form-stack" novalidate>' +
+      '<div class="form-group"><label for="otp-code">6-digit verification code</label><input class="field" id="otp-code" name="code" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" required placeholder="123456"></div>' +
+      '<div id="form-error" class="error" role="alert"></div>' +
+      '<button class="btn primary fullwidth" type="submit">Verify &amp; sign in</button>' +
+      '<button class="btn ghost fullwidth" type="button" data-otp="resend">Resend code</button>' +
+      '<button class="btn outline fullwidth" type="button" data-action="loginView">Use a different account</button>' +
+    '</form>';
+  openModal('Verify your sign-in', 'Email verification protects campaign budgets and creator rewards.', body);
+  const form = $('#otp-form');
+  form.onsubmit = async e => {
+    e.preventDefault();
+    if (busy) return;
+    const code = String(new FormData(form).get('code') || '').replace(/\s+/g, '');
+    if (!/^\d{6}$/.test(code)) return formError('Enter the 6-digit code from your email.');
+    busy = true; const btn = form.querySelector('button[type=submit]'); btn.disabled = true;
+    try {
+      await api('login/otp/verify', { otpId: otp.otpId, code });
+      await sync();
+      closeModal();
+      goto('overview');
+      if (route === 'overview') workspace();
+      toast('Welcome, ' + state.profile.name);
+      afterAuth();
+    } catch (err) { formError(err.message); }
+    finally { busy = false; btn.disabled = false; }
+  };
+  form.querySelector('[data-otp="resend"]').onclick = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      const fresh = await api('login/otp/resend', { otpId: otp.otpId });
+      busy = false;
+      otpModal(fresh, credentials);
+      toast('A new code was sent to your email');
+    } catch (err) { formError(err.message); }
+    finally { busy = false; }
   };
 }
 
@@ -1181,6 +1365,8 @@ document.addEventListener('click', async e => {
     case 'close': closeModal(); break;
     case 'menu': $('#navlinks')?.classList.toggle('open'); break;
     case 'sidebar': $('#sidebar')?.classList.toggle('open'); break;
+    case 'googleStart': beginGoogle(el); break;
+    case 'googleLink': googleLinkModal(); break;
     case 'start': start(); break;
     case 'creator': start('creator'); break;
     case 'agency': start('agency'); break;

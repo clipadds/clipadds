@@ -320,3 +320,22 @@
   .earn-grid strong{font-size:13px}
   .command-results{max-height:46vh}
 }
+/* Google authentication: scoped to auth controls; existing layouts remain intact. */
+.google-button { background:#f2f2f2!important; color:#1f1f1f!important; border:1px solid #747775!important; min-height:44px; gap:12px; transition:background .18s,box-shadow .18s,transform .18s; }
+.google-button svg { flex-shrink:0; }
+.google-button:hover { background:#fff!important; box-shadow:0 3px 16px #e5393526; transform:translateY(-1px); }
+.google-button:focus-visible { outline:3px solid #ed4444; outline-offset:3px; }
+.google-button:disabled { opacity:.65; cursor:wait; transform:none; }
+.is-loading::after { content:''; width:16px; height:16px; border:2px solid currentColor; border-right-color:transparent; border-radius:50%; animation:google-spin .75s linear infinite; }
+.auth-divider { display:flex; align-items:center; gap:16px; margin:20px 0; color:var(--muted); font-size:11px; letter-spacing:2px; }
+.auth-divider::before,.auth-divider::after { content:''; height:1px; background:#ffffff20; flex:1; }
+.google-settings { border-top:1px solid #ffffff20; margin-top:24px; padding-top:24px; display:grid; gap:12px; }
+.google-settings small { color:var(--muted); }
+.google-profile { width:100%; max-width:560px; min-width:0; }
+.google-avatar { width:56px; height:56px; border-radius:50%; margin:0 0 20px; object-fit:cover; }
+.google-otp-input { font-size:24px; letter-spacing:.35em; text-align:center; font-variant-numeric:tabular-nums; }
+.google-consent { display:flex; align-items:flex-start; gap:10px; font-size:13px; line-height:1.6; }
+.google-consent input { margin-top:4px; accent-color:#ed4444; flex-shrink:0; }
+.google-consent a { text-decoration:underline; }
+@keyframes google-spin { to { transform:rotate(360deg); } }
+@media(prefers-reduced-motion:reduce) { .google-button { transition:none; } .is-loading::after { animation:none; } }

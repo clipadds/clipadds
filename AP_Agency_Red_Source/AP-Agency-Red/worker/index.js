@@ -5,8 +5,13 @@
 //  - Rewards are always calculated on the server from campaign rate * eligible views.
 //  - Wallet balances come from the append-only ledger_entries table, never from client input.
 //  - Payment provider execution is NOT enabled. Payouts move only through audited manual steps.
-//  - Email delivery is NOT enabled. When env.CLIPADDS_DEV_EMAIL_LINKS === '1' (local adapter only),
-//    verification/reset links are returned in the response instead of being emailed.
+//  - Email delivery for verification/reset links is NOT enabled. When env.CLIPADDS_DEV_EMAIL_LINKS === '1'
+//    (local adapter only), those links are returned in the response instead of being emailed.
+//  - Sign-in OTP (env.CLIPADDS_LOGIN_OTP === '1'): login returns a one-time code instead of a session.
+//    The code is emailed through Resend (env.RESEND_API_KEY) or Brevo (env.BREVO_API_KEY) when
+//    configured; otherwise, with dev links on, it is returned in the response as devOtp.
+
+import { googleAuth } from './google-auth.js';
 
 const json = (data, status = 200, headers = {}) => new Response(JSON.stringify(data), {
   status,
@@ -172,6 +177,7 @@ const campSql = `SELECT c.*,COALESCE((SELECT SUM(s.reward) FROM submissions s WH
 
 async function state(req, env) {
   const u = await user(req, env, false);
+  const googleIdentity = u ? await one(env, 'SELECT avatar_url FROM google_identities WHERE user_id=?', u.id) : null;
   let cs;
   if (u?.role === 'agency') {
     cs = await all(env, campSql + ' WHERE c.owner=? ORDER BY c.created DESC, c.rowid DESC LIMIT 500', u.id);
@@ -195,7 +201,7 @@ async function state(req, env) {
   }
   return {
     authenticated: !!u,
-    profile: u ? { id: u.id, name: u.name, email: u.email, creatorHandle: u.creator_handle, emailVerified: !!u.email_verified } : { id: '', name: '', email: '', creatorHandle: '', emailVerified: false },
+    profile: u ? { id: u.id, name: u.name, email: u.email, creatorHandle: u.creator_handle, emailVerified: !!u.email_verified, googleLinked: !!googleIdentity, avatarUrl: googleIdentity?.avatar_url || '' } : { id: '', name: '', email: '', creatorHandle: '', emailVerified: false },
     role: u?.role || 'creator',
     campaigns: cs.map(campaign),
     joined,
@@ -230,12 +236,88 @@ async function auth(req, env, path, b) {
     const link = devLink(env, 'verify', vt);
     return json({ ok: true, verificationRequired: true, ...(link ? { devVerifyLink: link } : {}) }, 200, { 'Set-Cookie': cookie(await session(env, uid)) });
   }
-  const u = await one(env, 'SELECT id,password_hash,salt,status FROM users WHERE email=?', e);
+  const u = await one(env, 'SELECT id,email,password_hash,salt,status FROM users WHERE email=?', e);
   const h = await passwordHash(pw, u?.salt || '0'.repeat(32));
   if (!u || !equals(h, u.password_hash)) fail(401, 'Incorrect email or password.');
   if (u.status !== 'Active') fail(403, 'This account is suspended. Contact Clipadds support.');
+  if (path === 'login' && env.CLIPADDS_LOGIN_OTP === '1') return json(await issueLoginOtp(env, u));
   uid = u.id;
   return json({ ok: true }, 200, { 'Set-Cookie': cookie(await session(env, uid)) });
+}
+
+// ---------- email OTP sign-in verification ----------
+const otpCode = () => String(parseInt(rand(4), 16) % 1000000).padStart(6, '0');
+
+// Sends the 6-digit code through Resend or Brevo when an API key is configured.
+// Returns false when no provider is configured (the local adapter then shows the code in the app).
+async function sendOtpEmail(env, to, code) {
+  const subject = 'Your Clipadds verification code';
+  const text = 'Your Clipadds verification code is ' + code + '. It expires in 10 minutes.\n\nIf you did not try to sign in, you can ignore this email.';
+  const html = '<p>Your Clipadds verification code is:</p><p style="font-size:28px;font-weight:700;letter-spacing:6px">' + code + '</p><p>It expires in 10 minutes. If you did not try to sign in, you can ignore this email.</p>';
+  const fromRaw = String(env.CLIPADDS_EMAIL_FROM || env.EMAIL_FROM || '').trim();
+  if (env.RESEND_API_KEY) {
+    const r = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      signal: AbortSignal.timeout(10000),
+      headers: { Authorization: 'Bearer ' + env.RESEND_API_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: fromRaw || 'Clipadds <onboarding@resend.dev>', to: [to], subject, text, html })
+    });
+    if (!r.ok) fail(502, 'Could not send the verification email. Try again later.');
+    return true;
+  }
+  if (env.BREVO_API_KEY) {
+    const m = /^\s*(.*?)\s*<([^>\s]+)>\s*$/.exec(fromRaw);
+    const sender = m ? { name: m[1] || 'Clipadds', email: m[2] } : { name: 'Clipadds', email: fromRaw || to };
+    const r = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      signal: AbortSignal.timeout(10000),
+      headers: { 'api-key': env.BREVO_API_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sender, to: [{ email: to }], subject, textContent: text, htmlContent: html })
+    });
+    if (!r.ok) fail(502, 'Could not send the verification email. Try again later.');
+    return true;
+  }
+  return false;
+}
+
+async function issueLoginOtp(env, u) {
+  await limit(env, 'login-otp-user:' + u.id, 5, 900);
+  const otpId = rand(16), code = otpCode(), t = now();
+  await run(env, 'UPDATE login_otps SET used=1 WHERE user_id=? AND used=0', u.id);
+  await run(env, 'INSERT INTO login_otps(id,user_id,code_hash,expires,attempts,used,created) VALUES(?,?,?,?,0,0,?)', otpId, u.id, await digest(otpId + ':' + code), t + 600, iso());
+  const emailed = await sendOtpEmail(env, u.email, code);
+  const devOtp = !emailed && env.CLIPADDS_DEV_EMAIL_LINKS === '1' ? code : null;
+  if (!emailed && !devOtp) fail(503, 'Email delivery is not configured, so sign-in codes cannot be sent right now.');
+  return { ok: true, otpRequired: true, otpId, expiresIn: 600, ...(devOtp ? { devOtp } : {}) };
+}
+
+async function verifyLoginOtp(req, env, b) {
+  await limit(env, 'otp-ip:' + ipOf(req), 30, 900);
+  const otpId = txt(b.otpId, 80);
+  const code = String(b.code ?? '').trim();
+  if (!/^\d{6}$/.test(code)) fail(400, 'Enter the 6-digit code from your email.');
+  const o = await one(env, 'SELECT id,user_id,code_hash,expires,attempts,used FROM login_otps WHERE id=?', otpId);
+  if (!o || o.used || o.expires <= now()) fail(400, 'This sign-in code is invalid or has expired. Sign in again.');
+  if (o.attempts >= 5) fail(429, 'Too many incorrect codes. Sign in again to request a new one.');
+  if (!equals(await digest(otpId + ':' + code), o.code_hash)) {
+    await run(env, 'UPDATE login_otps SET attempts=attempts+1 WHERE id=?', otpId);
+    fail(400, 'Incorrect code. Check your email and try again.');
+  }
+  const r = await run(env, 'UPDATE login_otps SET used=1 WHERE id=? AND used=0', otpId);
+  if (!changed(r)) fail(400, 'This sign-in code has already been used.');
+  const u = await one(env, 'SELECT id,status FROM users WHERE id=?', o.user_id);
+  if (!u || u.status !== 'Active') fail(403, 'This account is suspended. Contact Clipadds support.');
+  // Proving control of the mailbox also satisfies the separate email-verification requirement.
+  await run(env, 'UPDATE users SET email_verified=1, updated=? WHERE id=? AND email_verified=0', iso(), u.id);
+  return json({ ok: true }, 200, { 'Set-Cookie': cookie(await session(env, u.id)) });
+}
+
+async function resendLoginOtp(req, env, b) {
+  await limit(env, 'otp-ip:' + ipOf(req), 30, 900);
+  const o = await one(env, 'SELECT o.id,o.used,o.expires,u.id AS user_id,u.email,u.status FROM login_otps o JOIN users u ON u.id=o.user_id WHERE o.id=?', txt(b.otpId, 80));
+  if (!o || o.used || o.expires <= now()) fail(400, 'This sign-in code has expired. Sign in again.');
+  if (o.status !== 'Active') fail(403, 'This account is suspended. Contact Clipadds support.');
+  return json(await issueLoginOtp(env, { id: o.user_id, email: o.email }));
 }
 
 async function confirmVerify(env, b) {
@@ -574,10 +656,15 @@ async function adminList(env, url) {
   return { section, items, total, page, limit, pages: Math.max(1, Math.ceil(total / limit)) };
 }
 
+const google = googleAuth({ one, run, batch, dbp, digest, rand, now, iso, id, fail, json, user, passwordHash, equals, session, cookie, limit, ipOf, txt, email, isUnique, sendOtpEmail });
+
 // ---------- API router ----------
 async function api(req, env, url) {
   const path = url.pathname.slice(5);
   if (req.method === 'GET') {
+    if (path === 'auth/google/callback') return google.finish(req, env, url);
+    if (path === 'auth/google/profile') return google.profile(req, env);
+    if (path === 'auth/google/otp') return google.otpStatus(req, env);
     if (path === 'state') return json(await state(req, env));
     if (path === 'admin') { owner(req, env); return json(await adminList(env, url)); }
     fail(405, 'Method not allowed.');
@@ -586,11 +673,18 @@ async function api(req, env, url) {
   if (req.headers.get('origin') !== url.origin) fail(403, 'Request origin not allowed.');
   const b = await body(req);
 
+  if (path === 'auth/google/start') return google.start(req, env, b);
+  if (path === 'auth/google/complete') return google.complete(req, env, b);
+  if (path === 'auth/google/otp/verify') return google.verifyOtp(req, env, b);
+  if (path === 'auth/google/otp/resend') return google.resendOtp(req, env);
+
   if (path === 'register' || path === 'login') return auth(req, env, path, b);
+  if (path === 'login/otp/verify') return verifyLoginOtp(req, env, b);
+  if (path === 'login/otp/resend') return resendLoginOtp(req, env, b);
   if (path === 'logout') {
     const t = tokenFrom(req);
     if (t) await run(env, 'DELETE FROM sessions WHERE token_hash=?', await digest(t));
-    return json({ ok: true }, 200, { 'Set-Cookie': cookie('', 0) });
+    return google.cancel(req, env, json({ ok: true }, 200, { 'Set-Cookie': cookie('', 0) }));
   }
   if (path === 'inquiry') {
     await limit(env, 'inquiry-ip:' + ipOf(req), 10, 3600);

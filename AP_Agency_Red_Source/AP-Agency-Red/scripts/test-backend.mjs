@@ -75,6 +75,46 @@ await check('login errors are generic, cookies are hardened, logout clears the s
   assert.ok(out.setCookie.includes('Max-Age=0'));
   assert.equal((await state(ok.cookie)).authenticated, false);
 });
+await check('sign-in OTP: login emails a single-use code and only verifies it before creating a session', async () => {
+  const { env: otpEnv } = await makeEnv();
+  otpEnv.CLIPADDS_LOGIN_OTP = '1';
+  const o = makeClient(otpEnv);
+  await o.post('register', { email: 'otp-user@example.test', name: 'OTP User', role: 'creator', password: PASSWORD });
+  // Sign in without verifying the registration link: the OTP step should prove mailbox ownership too.
+  const start = await o.post('login', { email: 'otp-user@example.test', password: PASSWORD });
+  assert.equal(start.cookie, '');
+  assert.equal(start.data.otpRequired, true);
+  assert.match(start.data.devOtp, /^\d{6}$/);
+  const otpId = start.data.otpId;
+  // Wrong password never issues a code.
+  await o.post('login', { email: 'otp-user@example.test', password: 'wrong-password-xx' }, '', 401);
+  // Wrong code is rejected and counted.
+  const wrong = start.data.devOtp === '000000' ? '111111' : '000000';
+  await o.post('login/otp/verify', { otpId, code: wrong }, '', 400);
+  await o.post('login/otp/verify', { otpId, code: 'abc' }, '', 400);
+  const ok = await o.post('login/otp/verify', { otpId, code: start.data.devOtp });
+  assert.ok(ok.setCookie.includes('HttpOnly'));
+  const s = (await o.req('state', undefined, ok.cookie)).data;
+  assert.equal(s.authenticated, true);
+  assert.equal(s.profile.emailVerified, true);
+  // Codes are single-use.
+  await o.post('login/otp/verify', { otpId, code: start.data.devOtp }, '', 400);
+  // Resending replaces the previous code.
+  const second = await o.post('login', { email: 'otp-user@example.test', password: PASSWORD });
+  assert.notEqual(second.data.otpId, otpId);
+  const resent = await o.post('login/otp/resend', { otpId: second.data.otpId });
+  assert.notEqual(resent.data.otpId, second.data.otpId);
+  await o.post('login/otp/verify', { otpId: second.data.otpId, code: second.data.devOtp }, '', 400);
+  const ok2 = await o.post('login/otp/verify', { otpId: resent.data.otpId, code: resent.data.devOtp });
+  assert.equal((await o.req('state', undefined, ok2.cookie)).data.authenticated, true);
+  // Codes are never exposed when dev links are off and no email provider is configured.
+  const { env: prodEnv } = await makeEnv({ devLinks: false });
+  prodEnv.CLIPADDS_LOGIN_OTP = '1';
+  const p = makeClient(prodEnv);
+  const preg = await p.post('register', { email: 'otp-prod@example.test', name: 'Prod OTP', role: 'creator', password: PASSWORD });
+  assert.ok(preg.cookie);
+  await p.post('login', { email: 'otp-prod@example.test', password: PASSWORD }, '', 503);
+});
 await check('unverified accounts cannot launch campaigns, join, submit or request payouts', async () => {
   const ua = await c.post('register', { email: 'unv-agency@example.test', name: 'Unv Agency', role: 'agency', password: PASSWORD });
   const uc = await c.post('register', { email: 'unv-creator@example.test', name: 'Unv Creator', role: 'creator', password: PASSWORD });

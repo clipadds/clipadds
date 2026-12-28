@@ -12,6 +12,8 @@ Brand rename notes:
 
 ## Requirements
 
+Google sign-in setup and delivery notes: [GOOGLE_AUTH.md](GOOGLE_AUTH.md).
+
 - Node.js 22.13 or newer (developed and tested on Node 26; Node 24 LTS is recommended).
 - Windows PowerShell (commands below), or any shell with Node.
 - Chrome/Edge for manual UI checks. Headless Chrome works too.
@@ -20,13 +22,14 @@ Brand rename notes:
 
 ```powershell
 node -v
+npm ci
 npm test
 npm run dev
 ```
 
 Open http://localhost:3000 in Chrome. `npm run dev` watches for file changes; `npm start` runs once. On first start the local server creates `data/clipadds.sqlite` (or moves an existing pre-rename database there) and applies the SQL migrations in `drizzle/`.
 
-There are no third-party packages for SQLite development, so `npm install` is not needed unless you use Supabase (see below). Old browser-local prototype data is not migrated.
+Run `npm ci` before development: the shared API uses the Supabase OAuth SDK and international phone validation, including when the database is SQLite. Old browser-local prototype data is not migrated.
 
 ### Static-only hosting fallback
 
