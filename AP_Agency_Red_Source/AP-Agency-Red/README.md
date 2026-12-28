@@ -159,6 +159,8 @@ Clipadds/
   api/
     [...path].js         Vercel serverless catch-all for single-segment /api/* routes
     verify|password|...  Explicit Vercel routes for nested API paths (verify/confirm, admin/action, ...)
+    auth/google/[action].js, auth/google/otp/[action].js, auth/google/otp/index.js
+                         Dynamic routes keep Google auth within Vercel Hobby's 12-function limit
   worker/vercel.js       Node/Vercel Request/Response adapter and owner token bridge
   worker/vercel-api.js   Shared Vercel entry point (Supabase Postgres pool + auto migrations)
   vercel.json            Vercel function includeFiles (Postgres migrations) and /admin rewrite

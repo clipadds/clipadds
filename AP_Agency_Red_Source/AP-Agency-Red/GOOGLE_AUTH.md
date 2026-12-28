@@ -40,11 +40,10 @@ An email match alone never links accounts. An existing user must sign in normall
 New:
 
 - `worker/google-auth.js` — server-side PKCE, identity validation, linking and onboarding.
-- `api/auth/google/start.js`, `callback.js`, `profile.js`, `complete.js` — Vercel entry points.
+- `api/auth/google/[action].js`, `api/auth/google/otp/[action].js`, `api/auth/google/otp/index.js` — Vercel entry points for start/callback/profile/complete and OTP status/verify/resend. Dynamic routes keep the project within Vercel Hobby's limit of 12 functions per deployment (11 total).
 - `drizzle/0004_google_oauth.sql` — SQLite migration.
 - `drizzle/pg/0002_google_oauth.sql` — PostgreSQL migration including RLS.
 - `scripts/test-google.mjs` — provider-boundary integration tests against SQLite or PostgreSQL.
-- `api/auth/google/otp/index.js`, `verify.js`, `resend.js` — OTP status and actions.
 - `drizzle/0005_google_email_otp.sql`, `drizzle/pg/0003_google_email_otp.sql` — pending-flow OTP fields.
 - `LOCAL_GOOGLE_OTP_SETUP.md` — development configuration and troubleshooting.
 - `GOOGLE_AUTH.md` — this delivery guide.

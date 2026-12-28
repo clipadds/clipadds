@@ -1,6 +1,7 @@
 // Integration test for the Vercel/Node serverless adapter using PGlite (offline Postgres).
 // Exercises header/URL conversion, cookies, verify-link mode, inquiry storage and owner-token bridging.
 import assert from 'node:assert/strict';
+import { readdirSync, statSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { resolve } from 'node:path';
@@ -112,4 +113,20 @@ assert.equal(r.status, 200, r.text);
 assert.equal(r.data.stats.users, 1);
 assert.equal(r.data.stats.inquiries, 1);
 
-console.log('Vercel adapter tests passed (7 checks)');
+// Vercel Hobby creates one function per file under api/ and allows at most 12 per deployment.
+const apiRoot = resolve(root, 'api');
+const functionFiles = [];
+(function walk(dir) {
+  for (const name of readdirSync(dir)) {
+    const full = resolve(dir, name);
+    if (statSync(full).isDirectory()) walk(full);
+    else if (/\.(?:js|mjs|ts)$/.test(name) && !name.startsWith('_') && !name.startsWith('.')) functionFiles.push(full.slice(apiRoot.length + 1).replaceAll('\\', '/'));
+  }
+})(apiRoot);
+assert.ok(functionFiles.length <= 12, `Vercel Hobby allows 12 functions per deployment, found ${functionFiles.length}: ${functionFiles.join(', ')}`);
+const apiRoute = file => new RegExp('^' + file.replace(/\.(?:js|mjs|ts)$/, '').replace(/\/index$/, '').replace(/\[([^\]]+)\]/g, '([^/]+)') + '$');
+for (const route of ['auth/google/start', 'auth/google/callback', 'auth/google/complete', 'auth/google/profile', 'auth/google/otp', 'auth/google/otp/verify', 'auth/google/otp/resend', 'admin/action', 'campaign/status', 'notifications/read', 'password/forgot', 'password/reset', 'verify/confirm', 'verify/resend']) {
+  assert.ok(functionFiles.some(file => apiRoute(file).test(route)), `No Vercel function maps /api/${route}`);
+}
+
+console.log(`Vercel adapter tests passed (8 checks, ${functionFiles.length} serverless functions)`);
