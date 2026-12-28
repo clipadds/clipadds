@@ -5,8 +5,8 @@ import worker from '../worker/index.js';
 import { makeEnv, makeClient, check, summarize, account, PASSWORD, q } from './test-harness.mjs';
 
 const { env, db } = await makeEnv();
-Object.assign(env, { SUPABASE_URL: 'https://oauth-test.supabase.co', SUPABASE_ANON_KEY: 'test-public-key', RESEND_API_KEY: 'test-email-key', CLIPADDS_EMAIL_FROM: 'Clipadds <auth@example.test>', CLIPADDS_TERMS_URL: 'https://clipadds.com/terms', CLIPADDS_PRIVACY_URL: 'https://clipadds.com/privacy' });
-const origin = 'https://clipadds.com', c = makeClient(env, origin);
+Object.assign(env, { SUPABASE_URL: 'https://oauth-test.supabase.co', SUPABASE_ANON_KEY: 'test-public-key', RESEND_API_KEY: 'test-email-key', CLIPADDS_EMAIL_FROM: 'Clipadds <auth@example.test>', CLIPADDS_TERMS_URL: 'https://www.clipadds.com/terms', CLIPADDS_PRIVACY_URL: 'https://www.clipadds.com/privacy' });
+const origin = 'https://www.clipadds.com', c = makeClient(env, origin);
 const codes = new Map(), tokens = new Map(), outbox = new Map();
 const originalFetch = globalThis.fetch;
 const response = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });

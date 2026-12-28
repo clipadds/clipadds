@@ -4,7 +4,8 @@ import { parsePhoneNumberFromString } from 'libphonenumber-js/max';
 // Supabase tokens exist only in request-local memory. Clipadds remains the session authority.
 export function googleAuth(h) {
   const { one, run, batch, dbp, digest, rand, now, iso, id, fail, json, user, passwordHash, equals, session, cookie, limit, ipOf, txt, email, isUnique, sendOtpEmail } = h;
-  const origin = 'https://clipadds.com';
+  // Vercel serves the production site on www and redirects the apex domain there.
+  const origin = 'https://www.clipadds.com';
   const originFor = env => env.CLIPADDS_DEV_EMAIL_LINKS === '1' && /^http:\/\/localhost:\d+$/.test(env.CLIPADDS_LOCAL_OAUTH_ORIGIN || '') ? env.CLIPADDS_LOCAL_OAUTH_ORIGIN : origin;
   const flowCookie = (value, age = 600) => 'clipadds_oauth=' + value + '; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=' + age;
   const flowToken = req => {

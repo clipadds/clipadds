@@ -15,7 +15,7 @@ Admin is **not a selectable user role**. The existing owner-token/platform-heade
 1. Login and registration contain the four-color Google button and an OR divider.
 2. `POST /api/auth/google/start` validates same-origin CSRF, rate limits and the canonical production origin. The server calls Supabase `signInWithOAuth({ provider: 'google' })` with PKCE.
 3. A random HttpOnly cookie binds the browser to a short-lived `oauth_flows` row. PKCE storage is server-side. Only the hash of the binding cookie is stored.
-4. Google returns through Supabase to `https://clipadds.com/api/auth/google/callback`. The callback atomically claims the flow, exchanges the authorization code and calls Supabase `getUser` with the resulting access token. It requires a verified Google identity/email.
+4. Google returns through Supabase to `https://www.clipadds.com/api/auth/google/callback`. The callback atomically claims the flow, exchanges the authorization code and calls Supabase `getUser` with the resulting access token. It requires a verified Google identity/email.
 5. The temporary Supabase session is signed out locally through the SDK. Access/refresh/provider tokens are never sent to the browser or persisted in the application database. Clipadds remains the only application session authority; Supabase token expiration does not extend a Clipadds session.
 6. The verified Google email receives a six-digit OTP through Resend or Brevo. The browser goes to `/#google-otp`. The code expires after ten minutes, permits at most five attempts, and has a sixty-second resend cooldown plus a five-email/hour limit per email. Only a digest bound to the secret browser-flow cookie is stored; neither API responses nor local development pages reveal the OTP. Failed email delivery cannot create an account or session.
 7. After OTP verification, known Google identities receive the normal Clipadds session. Creators go to `/#app/overview`; agencies go to `/#app/manage`. New identities receive **no application session** until `/#google-profile` is completed. Name, Google-verified read-only email, international mobile number, creator/agency role and separate terms/privacy consent are required. Phone validation uses `libphonenumber-js/max`; phone ownership is not SMS-verified.
@@ -107,18 +107,18 @@ The existing Rules & data notice explicitly says it is not formal Terms or a Pri
 
 1. In Google Cloud, select/create the project and configure the Google Auth Platform consent screen: Clipadds branding, support email, verified domain `clipadds.com`, published privacy and terms URLs. Request only standard identity scopes (`openid`, `email`, `profile`). Use test users while the consent app is in Testing; publish for production when ready.
 2. Create a **Web application** OAuth client.
-3. Authorized JavaScript origin: `https://clipadds.com` (this server flow does not use Google Identity Services directly).
+3. Authorized JavaScript origin: `https://www.clipadds.com` (this server flow does not use Google Identity Services directly).
 4. Authorized redirect URI: **`https://<SUPABASE_PROJECT_REF>.supabase.co/auth/v1/callback`**. Copy the exact provider callback shown by Supabase; a configured custom Supabase Auth domain changes it. This is the Google → Supabase redirect, not the Clipadds callback.
 5. In Supabase → Authentication → Sign In / Providers → Google, enable Google and enter the client ID and client secret from step 2. Keep nonce checks enabled and do not enable acceptance of users without verified email.
 6. In Supabase → Authentication → URL Configuration:
-   - Site URL: **`https://clipadds.com`**.
-   - Allowed redirect URL: **`https://clipadds.com/api/auth/google/callback`**.
-   - The installed SDK may append its PKCE `__supabase_flow_id` query parameter to `redirect_to`. Also allow the narrowly scoped query variant **`https://clipadds.com/api/auth/google/callback?**`** if required by the project's redirect matcher. Do not use a domain-wide wildcard.
+   - Site URL: **`https://www.clipadds.com`**.
+   - Allowed redirect URL: **`https://www.clipadds.com/api/auth/google/callback`**.
+   - The installed SDK may append its PKCE `__supabase_flow_id` query parameter to `redirect_to`. Also allow the narrowly scoped query variant **`https://www.clipadds.com/api/auth/google/callback?**`** if required by the project's redirect matcher. Do not use a domain-wide wildcard.
 7. Enable Google signups in Supabase if new users should register. Ensure Google/email is the intended provider setup; application roles are never copied from Supabase metadata.
-8. In Vercel, attach `clipadds.com` and configure `www.clipadds.com` to redirect to it. Test production from the canonical domain; preview deployments cannot initiate this production flow. Local testing uses the loopback adapter and its separately allowlisted callback, detailed in the local setup guide.
+8. In Vercel, attach `clipadds.com` and `www.clipadds.com`. Production currently redirects the apex domain to `www.clipadds.com`, so `www.clipadds.com` is the canonical Google OAuth origin. Test production from `https://www.clipadds.com`; preview deployments cannot initiate this production flow. Local testing uses the loopback adapter and its separately allowlisted callback, detailed in the local setup guide.
 
-Application callback: **`GET https://clipadds.com/api/auth/google/callback`**.
-Onboarding page: **`https://clipadds.com/#google-profile`**.
+Application callback: **`GET https://www.clipadds.com/api/auth/google/callback`**.
+Onboarding page: **`https://www.clipadds.com/#google-profile`**.
 
 ## 6. Testing and limitations
 
@@ -140,7 +140,7 @@ Remove-Item Env:TEST_DRIVER
 
 Browser checks: login and registration display the original four-color G, OR divider and existing forms. Registration and profile-completion components were measured at 375, 768 and 1280 CSS-pixel widths without horizontal overflow; touch targets exceed 44px. Profile UI was rendered with a mock profile response to verify required fields, read-only email and role choices. This is responsive component testing, not physical-device testing.
 
-**Not live-tested:** actual Google consent, production Supabase delivery/code exchange, live production DB, Google Cloud configuration and Vercel deployment. No connected service credentials/project access were available. Complete a real new-creator, new-agency and existing-account-linking smoke test on `https://clipadds.com` after configuration. Do not treat mocked provider tests as proof that dashboard settings are already configured.
+**Not live-tested:** actual Google consent, production Supabase delivery/code exchange, live production DB, Google Cloud configuration and Vercel deployment. No connected service credentials/project access were available. Complete a real new-creator, new-agency and existing-account-linking smoke test on `https://www.clipadds.com` after configuration. Do not treat mocked provider tests as proof that dashboard settings are already configured.
 
 Account recovery remains the existing implementation. Google-only users can continue signing in via Google; password recovery depends on the pre-existing reset-email setup. No new SMS verification or additional agency onboarding fields were introduced because the current workflow does not require them.
 

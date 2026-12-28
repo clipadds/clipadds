@@ -47,9 +47,9 @@ The earlier local test server used a temporary database. To continue using those
 
 1. Enable Google in Supabase Authentication providers and enter your Google Web OAuth client ID/secret there.
 2. In Google Cloud, the authorized redirect URI is the **Supabase provider callback** shown in its dashboard, normally `https://YOUR_PROJECT_REF.supabase.co/auth/v1/callback`.
-3. Keep the Supabase production Site URL set to `https://clipadds.com`.
+3. Keep the Supabase production Site URL set to `https://www.clipadds.com` (Vercel redirects `clipadds.com` there).
 4. Add these Supabase allowed application redirect URLs:
-   - `https://clipadds.com/api/auth/google/callback`
+   - `https://www.clipadds.com/api/auth/google/callback`
    - `http://localhost:3123/api/auth/google/callback`
    - If the SDK's `__supabase_flow_id` query is rejected by your redirect matcher, also add the corresponding narrowly scoped `.../callback?**` entries.
 5. Open **`http://localhost:3123`**, not `127.0.0.1`, so the callback and browser cookie use the same host. The local adapter supplies this origin; production continues using HTTPS `clipadds.com` and never reads the local override from Vercel environment variables.
