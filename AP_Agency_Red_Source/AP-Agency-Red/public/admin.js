@@ -123,10 +123,13 @@ const SECTIONS = {
     columns: [
       ['name', 'Name', r => '<strong>' + esc(r.name) + '</strong><br><small class="admin-detail">' + esc(r.id) + '</small>'],
       ['email', 'Email'],
+      ['mobile', 'Mobile', r => esc(r.mobile || '—')],
       ['role', 'Role', r => esc(r.role)],
+      ['signInMethod', 'Sign in', r => esc(r.signInMethod || 'Password')],
       ['emailVerified', 'Email', r => r.emailVerified ? pill('Verified') : pill('Unverified')],
       ['status', 'Account', r => pill(r.status)],
       ['created', 'Joined', r => esc(when(r.created))],
+      ['lastLogin', 'Last login', r => esc(when(r.lastLogin))],
       ['actions', 'Actions', r => r.status === 'Active' ? actionButton('Suspend', 'user.suspend', r.id, 'danger') : actionButton('Restore', 'user.restore', r.id)]
     ]
   },
@@ -289,7 +292,7 @@ function renderSection(d) {
   main.innerHTML = header(d.section) +
     '<div class="panel">' +
       '<div class="panel-title"><div><h2>' + esc(cfg.title) + '</h2><p>' + esc(number(d.total)) + ' record' + (d.total === 1 ? '' : 's') + (d.section === 'audit' ? ' · read-only, newest first' : '') + '</p></div>' +
-        (d.section === 'users' ? '<span class="admin-detail">Passwords, salts and session tokens are never returned by the API.</span>' : '') +
+        (d.section === 'users' ? '<span class="admin-detail">Mobile, sign-in method and last login are shown for each account. Passwords, salts and session tokens are never returned by the API.</span>' : '') +
       '</div>' +
       '<form class="admin-filters" id="admin-filters" role="search">' +
         '<div class="search-box"><input type="search" name="q" id="admin-q" placeholder="Search ' + esc(cfg.title.toLowerCase()) + '…" aria-label="Search ' + esc(cfg.title.toLowerCase()) + '" maxlength="80" value="' + esc(view.q) + '"></div>' +

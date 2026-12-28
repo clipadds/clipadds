@@ -353,6 +353,9 @@ await check('admin listings support sections, search, filters and pagination wit
   assert.equal(users.items.length, 1); assert.ok(users.total >= 3); assert.ok(users.pages >= 3);
   const page2 = (await c.req('admin?section=users&q=creator&limit=1&page=2', undefined, '', ownerHeaders())).data;
   assert.notEqual(users.items[0].id, page2.items[0].id);
+  assert.equal(users.items[0].mobile, '');
+  assert.equal(users.items[0].signInMethod, 'Password');
+  assert.match(String(users.items[0].lastLogin), /^\d{4}-\d{2}-\d{2}T/);
   assert.equal(JSON.stringify(users).includes('password'), false);
   assert.equal(JSON.stringify(users).includes('salt'), false);
   const rejected = (await c.req('admin?section=submissions&status=Rejected', undefined, '', ownerHeaders())).data;

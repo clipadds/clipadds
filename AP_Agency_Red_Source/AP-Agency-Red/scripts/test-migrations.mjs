@@ -56,13 +56,14 @@ await check('a populated 0000 database upgrades through 0002 without losing or a
   // Running migrations again is a no-op.
   await migrate(legacy, migrationsDir);
   assert.equal(legacy.prepare('SELECT COUNT(*) AS n FROM ledger_entries').get().n, 2);
-  assert.equal(legacy.prepare('SELECT COUNT(*) AS n FROM _local_migrations').get().n, 6);
+  assert.equal(legacy.prepare('SELECT COUNT(*) AS n FROM _local_migrations').get().n, 7);
 
   // The upgraded database works with the current API: legacy users sign in with their old password
   // and see their migrated wallet balances.
   const env = { DB: createBinding(legacy), CLIPADDS_ADMIN_EMAIL: 'owner@example.com' };
   const c = makeClient(env);
   const login = await c.post('login', { email: 'legacy-creator@example.test', password: PASSWORD });
+  assert.match(String(legacy.prepare("SELECT last_login FROM users WHERE id='u_creator'").get().last_login), /^\d{4}-\d{2}-\d{2}T/);
   let s = (await c.req('state', undefined, login.cookie)).data;
   assert.equal(s.profile.emailVerified, true);
   assert.equal(s.profile.creatorHandle, '@legacy');

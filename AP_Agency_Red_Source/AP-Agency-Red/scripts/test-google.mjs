@@ -113,6 +113,11 @@ try {
     const login = await verify(next, email);
     assert.equal(login.data.redirect, '#app/manage'); assert.ok(login.cookie);
     assert.equal((await q(db, 'SELECT COUNT(*) AS n FROM users WHERE email=?', email)).n, 1);
+    const adminUsers = (await c.req('admin?section=users&q=' + encodeURIComponent(email), undefined, '', { 'oai-authenticated-user-email': 'owner@example.com' })).data;
+    assert.equal(adminUsers.items.length, 1);
+    assert.equal(adminUsers.items[0].mobile, '+919876543210');
+    assert.equal(adminUsers.items[0].signInMethod, 'Google');
+    assert.match(String(adminUsers.items[0].lastLogin), /^\d{4}-\d{2}-\d{2}T/);
     await env.DB.prepare('UPDATE sessions SET expires=0 WHERE token_hash=?').bind(hash(login.cookie.split('=')[1])).run();
     assert.equal((await c.req('state', undefined, login.cookie)).data.authenticated, false);
   });
@@ -129,6 +134,9 @@ try {
     assert.equal(linked.data.redirect, '#app/manage'); assert.ok(linked.cookie);
     assert.equal((await q(db, 'SELECT COUNT(*) AS n FROM users WHERE email=?', email)).n, 1);
     assert.ok((await c.post('login', { email, password: PASSWORD })).cookie);
+    const linkedAdmin = (await c.req('admin?section=users&q=' + encodeURIComponent(email), undefined, '', { 'oai-authenticated-user-email': 'owner@example.com' })).data;
+    assert.equal(linkedAdmin.items[0].signInMethod, 'Google + Password');
+    assert.equal(linkedAdmin.items[0].mobile, '');
   });
   await check('OTP attempt cap is atomic, expired codes fail, resend cooldown/invalidation and email limits hold', async () => {
     const email = 'limited@example.test', flow = await begin(email);

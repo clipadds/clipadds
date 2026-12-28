@@ -147,6 +147,7 @@ function owner(req, env) {
 async function session(env, uid) {
   const t = rand();
   await run(env, 'INSERT INTO sessions(token_hash,user_id,expires) VALUES(?,?,?)', await digest(t), uid, now() + 604800);
+  await run(env, 'UPDATE users SET last_login=? WHERE id=?', iso(), uid);
   return t;
 }
 
@@ -575,8 +576,9 @@ async function adminAction(req, env, b) {
 // ---------- admin listings (search, filter, pagination) ----------
 const adminSections = {
   users: {
-    from: 'users t', select: 't.id, t.name, t.email, t.role, t.email_verified AS emailVerified, t.status, t.created, t.updated',
-    search: "(t.name || ' ' || t.email)", filters: { status: ['Active', 'Suspended'], role: ['creator', 'agency'] }, order: 't.created DESC, t.rowid DESC'
+    from: 'users t LEFT JOIN google_identities gi ON gi.user_id=t.id LEFT JOIN google_profiles gp ON gp.user_id=t.id',
+    select: "t.id, t.name, t.email, t.role, t.email_verified AS emailVerified, t.status, t.created, t.updated, COALESCE(gp.mobile, '') AS mobile, CASE WHEN gp.user_id IS NOT NULL THEN 'Google' WHEN gi.user_id IS NOT NULL THEN 'Google + Password' ELSE 'Password' END AS signInMethod, gi.created AS googleLinkedAt, t.last_login AS lastLogin",
+    search: "(t.name || ' ' || t.email || ' ' || COALESCE(gp.mobile, ''))", filters: { status: ['Active', 'Suspended'], role: ['creator', 'agency'] }, order: 't.created DESC, t.rowid DESC'
   },
   campaigns: {
     from: 'campaigns t JOIN users u ON u.id = t.owner',
