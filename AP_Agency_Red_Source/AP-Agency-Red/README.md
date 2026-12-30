@@ -42,6 +42,7 @@ When this repository is deployed on Vercel with the Supabase integration connect
 Hosted notes:
 - Set `CLIPADDS_ADMIN_EMAIL` and a random `CLIPADDS_ADMIN_TOKEN` (at least 24 characters) in Vercel to unlock `/admin` with the token form. `/admin` is rewritten to `/admin.html`; the Users tab shows mobile number, sign-in method (Google / Google + Password / Password) and last login, without ever returning password hashes, salts or session tokens. Owner actions are still audited in Postgres.
 - Email delivery is not connected. By default the hosted API returns the single-use verification link after sign-up/resend so new accounts can verify, while password-reset links are never returned. Set `CLIPADDS_SHOW_VERIFY_LINK=0` to hide verification links once real email delivery exists. Never set `CLIPADDS_DEV_EMAIL_LINKS=1` on a public deployment.
+- **Admin-only campaign source videos:** creators cannot upload video files; they only submit a published public clip URL from the campaign's Submit clip flow. The site owner can upload, replace or remove a campaign's source video from **Admin → Campaigns**. Uploads go directly from the admin browser to Supabase Storage using a short-lived signed upload URL issued only to the owner; set `SUPABASE_SERVICE_ROLE_KEY` in Vercel Production (server-only, never in frontend/Git). The server auto-creates a public bucket named `campaign-videos` on first upload if missing (override with `CLIPADDS_VIDEO_BUCKET`; max size via `CLIPADDS_VIDEO_MAX_BYTES`, default 200 MB). Creators see the source video inside the campaign details and submit only the public clip link. Redeploy after adding the env var.
 - If the database is not configured, `/api/*` returns a JSON 503 error instead of silently using browser-local storage.
 
 ### Supabase (PostgreSQL) database
@@ -67,7 +68,7 @@ Notes:
 - `batch()` runs inside one transaction on a single pooled client, so the same budget, approval and payout guards remain atomic.
 - Row Level Security is enabled on every table with no policies: the server connects as the project owner and works normally, while the public anon key can read or write nothing. Add policies only if you later query these tables from `supabase-js`.
 - Data in SQLite is separate from Supabase. There is no automatic copy; re-register test accounts or export/import if you need existing local rows.
-- `npm run test:pg` runs the full 31-check backend suite against Postgres using PGlite (Postgres compiled to WASM, offline) — the same tests as `npm test`, on the other driver.
+- `npm run test:pg` runs the full 33-check backend suite against Postgres using PGlite (Postgres compiled to WASM, offline) — the same tests as `npm test`, on the other driver.
 - `npm run test:vercel` runs the Vercel/Node serverless adapter suite against PGlite (URL/header conversion, cookies, inquiry storage, verify-link mode and owner token bridging).
 - The local server still binds `127.0.0.1` and rejects other `Host` headers. For a public deployment, use Vercel with the Supabase integration (`api/[...path].js`) or host `scripts/dev.mjs` behind a proper reverse proxy; the Cloudflare Worker path still targets D1.
 
@@ -87,6 +88,9 @@ Notes:
 | `CLIPADDS_ADMIN_TOKEN` | Hosted Vercel owner token (at least 24 characters). Sent by `/admin` as `X-Clipadds-Local-Admin` and exchanged by the serverless adapter for the owner identity on `/api/admin*` requests only. |
 | `POSTGRES_URL` | Set automatically by the Vercel Supabase integration (pooled Postgres connection). The serverless API also accepts `POSTGRES_PRISMA_URL`, `POSTGRES_URL_NON_POOLING`, `SUPABASE_DB_URL` or `DATABASE_URL`. |
 | `CLIPADDS_SHOW_VERIFY_LINK` | Hosted Vercel setting, default `1`: returns the single-use verification link to the signed-in client after sign-up/resend because email delivery is not connected. Set to `0` when email delivery is added. Never affects password-reset links. |
+| `SUPABASE_SERVICE_ROLE_KEY` | Server-only Supabase key used by admin-only campaign source video uploads to Supabase Storage. Required for video upload; never expose it in frontend files or Git. |
+| `CLIPADDS_VIDEO_BUCKET` | Optional Supabase Storage bucket name for campaign source videos (default `campaign-videos`). The bucket is created as public on first admin upload if missing. |
+| `CLIPADDS_VIDEO_MAX_BYTES` | Optional maximum source video size in bytes (default `209715200` = 200 MB; capped at 2 GB). |
 
 Legacy names (`AP_DB_PATH`, `AP_LOCAL_ADMIN_TOKEN`, `AP_DEV_EMAIL_LINKS`, `AP_ADMIN_EMAIL`) are still read for compatibility with older setups.
 
@@ -196,7 +200,7 @@ Clipadds/
 | `npm test` | Run all three SQLite test suites: backend API, migrations/persistence, HTTP smoke. |
 | `npm run test:pg` | Run the full backend suite against PostgreSQL (offline PGlite, no project needed). |
 | `npm run test:vercel` | Run the Vercel serverless adapter tests against PGlite (also part of `npm test`). |
-| `npm run test:backend` | Isolated in-memory API integration tests (31 checks). |
+| `npm run test:backend` | Isolated in-memory API integration tests (33 checks). |
 | `npm run test:migrations` | Legacy 0000 database upgraded in place, brand notification migration, ledger constraints, file persistence. |
 | `npm run test:http` | Spawns `scripts/dev.mjs` on a temp database and exercises real HTTP, cookies and the admin token bridge. |
 
@@ -221,7 +225,7 @@ All API responses are JSON; errors use `{ "error": "message" }` with an appropri
 | `POST /api/payout` | Verified creator | Request a payout up to the ledger-derived available balance; records a hold. |
 | `POST /api/inquiry` | Public (rate-limited) | Store a contact inquiry for owner follow-up. |
 | `GET /api/admin` | Owner | No `section` → legacy combined lists. `?section=overview|users|campaigns|submissions|payouts|inquiries|audit&q=&status=&…&page=&limit=` → paginated section data. |
-| `POST /api/admin/action` | Owner | `campaign.suspend`, `campaign.restore`, `submission.flag`, `submission.unflag`, `user.suspend`, `user.restore`, `payout.approve`, `payout.reject`, `payout.mark_paid`. Each is a conditional batch with an audit entry. |
+| `POST /api/admin/action` | Owner | `campaign.suspend`, `campaign.restore`, `campaign.video_upload_url`, `campaign.video_confirm`, `campaign.video_remove`, `submission.flag`, `submission.unflag`, `user.suspend`, `user.restore`, `payout.approve`, `payout.reject`, `payout.mark_paid`. Each is a conditional batch with an audit entry. |
 
 Rate limits (stored in `limits`, keyed by SHA-256 hashes): sign-up/sign-in 25 per IP per 15 min and 8 per email per 15 min; verification confirm 20 per IP per 15 min; resend 5 per user per hour; forgot 5 per email per hour; reset 20 per IP per 15 min; inquiries 10 per IP per hour; authenticated writes 150 per user per minute.
 
@@ -235,6 +239,7 @@ Rate limits (stored in `limits`, keyed by SHA-256 hashes): sign-up/sign-in 25 pe
   - Payout fields: `updated`, `note`, `processed_by`, `processed_at`.
   - `ledger_entries`: append-only entries of type `reward`, `payout_requested`, `payout_rejected`, `payout_paid`, unique on `(type, ref_id)`. The migration backfills `reward` entries from existing Approved submissions (reward > 0) and `payout_requested` entries from existing Requested/Approved/Paid payouts.
   - `notifications` and `audit_logs`.
+- `drizzle/0006_last_login.sql` adds `users.last_login`; `drizzle/0007_campaign_source_video.sql` adds `campaigns.source_video` (the admin-uploaded Supabase Storage object path). PostgreSQL equivalents are in `drizzle/pg/`.
 - `drizzle/0002_clipadds_brand.sql` rewrites only the two old system-generated campaign moderation notification titles (and their bodies) from AP Agency to Clipadds. User-entered records are not rewritten.
 - Wallet math (derived from the ledger, never from request input):
   - `earned` = sum of rewards

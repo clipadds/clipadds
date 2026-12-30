@@ -48,6 +48,7 @@ await check('a populated 0000 database upgrades through 0002 without losing or a
   assert.deepEqual({ ...legacy.prepare("SELECT email_verified, status FROM users WHERE id='u_creator'").get() }, { email_verified: 1, status: 'Active' });
   // New campaign columns have safe defaults on old rows.
   assert.deepEqual({ ...legacy.prepare("SELECT objective, funding, moderation, starts, ends FROM campaigns WHERE id='c_legacy'").get() }, { objective: '', funding: 'unfunded', moderation: 'Normal', starts: null, ends: null });
+  assert.equal(legacy.prepare("SELECT source_video FROM campaigns WHERE id='c_legacy'").get().source_video, '');
   // Ledger backfill: one reward for the approved submission, one hold for the requested payout.
   const rewards = legacy.prepare("SELECT * FROM ledger_entries WHERE type='reward'").all();
   const holds = legacy.prepare("SELECT * FROM ledger_entries WHERE type='payout_requested'").all();
@@ -56,7 +57,7 @@ await check('a populated 0000 database upgrades through 0002 without losing or a
   // Running migrations again is a no-op.
   await migrate(legacy, migrationsDir);
   assert.equal(legacy.prepare('SELECT COUNT(*) AS n FROM ledger_entries').get().n, 2);
-  assert.equal(legacy.prepare('SELECT COUNT(*) AS n FROM _local_migrations').get().n, 7);
+  assert.equal(legacy.prepare('SELECT COUNT(*) AS n FROM _local_migrations').get().n, 8);
 
   // The upgraded database works with the current API: legacy users sign in with their old password
   // and see their migrated wallet balances.

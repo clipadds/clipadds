@@ -367,6 +367,81 @@ await check('admin listings support sections, search, filters and pagination wit
   const audit = (await c.req('admin?section=audit&limit=5', undefined, '', ownerHeaders())).data;
   assert.equal(audit.items.length, 0);
 });
+await check('only the owner can upload campaign source videos; creators submit public links only', async () => {
+  const origFetch = globalThis.fetch;
+  const calls = [];
+  const prior = { SUPABASE_URL: env.SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY: env.SUPABASE_SERVICE_ROLE_KEY, CLIPADDS_VIDEO_BUCKET: env.CLIPADDS_VIDEO_BUCKET };
+  globalThis.fetch = async (url, opts = {}) => {
+    const u = String(url), method = (opts.method || 'GET').toUpperCase();
+    calls.push({ url: u, method, headers: opts.headers || {}, body: opts.body });
+    const jsonRes = (data, status = 200) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
+    if (u === 'https://proj.supabase.co/storage/v1/bucket/campaign-videos' && method === 'GET') return jsonRes({ message: 'Bucket not found' }, 404);
+    if (u === 'https://proj.supabase.co/storage/v1/bucket' && method === 'POST') return jsonRes({ name: 'campaign-videos' });
+    if (u.startsWith('https://proj.supabase.co/storage/v1/object/upload/sign/campaign-videos/') && method === 'POST') {
+      const p = u.slice('https://proj.supabase.co/storage/v1/object/upload/sign/campaign-videos/'.length);
+      return jsonRes({ url: '/object/upload/sign/campaign-videos/' + p + '?token=test-upload-token' });
+    }
+    if (u === 'https://proj.supabase.co/storage/v1/object/campaign-videos' && method === 'DELETE') return jsonRes({});
+    throw new Error('Unexpected fetch ' + method + ' ' + u);
+  };
+  try {
+    await c.post('campaign', camp({ title: 'Video Source Campaign' }), A1.cookie);
+    const vc = (await state(A1.cookie)).campaigns.find(x => x.title === 'Video Source Campaign');
+    assert.ok(vc);
+    const admin = (body, expected = 200) => c.post('admin/action', body, '', expected, ownerHeaders());
+    env.SUPABASE_URL = 'https://proj.supabase.co/';
+    env.SUPABASE_SERVICE_ROLE_KEY = 'service-role-test-key';
+    env.CLIPADDS_VIDEO_BUCKET = 'campaign-videos';
+    const ticket = await admin({ action: 'campaign.video_upload_url', id: vc.id, filename: 'source.mp4', contentType: 'video/mp4', size: 1024 });
+    assert.match(ticket.data.uploadUrl, /^https:\/\/proj\.supabase\.co\/storage\/v1\/object\/upload\/sign\/campaign-videos\/c\//);
+    assert.match(ticket.data.path, new RegExp('^c/' + vc.id + '/[a-f0-9]{32}\\.mp4$'));
+    assert.equal(ticket.data.token, 'test-upload-token');
+    assert.equal(ticket.data.publicUrl, 'https://proj.supabase.co/storage/v1/object/public/campaign-videos/' + ticket.data.path);
+    assert.ok(calls.some(x => x.method === 'POST' && x.url === 'https://proj.supabase.co/storage/v1/bucket'));
+    assert.equal(calls.find(x => x.method === 'POST' && x.url.includes('/object/upload/sign/')).headers.Authorization, 'Bearer service-role-test-key');
+
+    // Creators and agencies have no upload permission; only the configured owner header passes.
+    assert.equal((await c.req('admin/action', { action: 'campaign.video_upload_url', id: vc.id, filename: 'x.mp4', contentType: 'video/mp4', size: 10 }, CR1.cookie)).status, 401);
+    assert.equal((await c.req('admin/action', { action: 'campaign.video_upload_url', id: vc.id, filename: 'x.mp4', contentType: 'video/mp4', size: 10 }, '', { 'oai-authenticated-user-email': 'not-owner@example.com' })).status, 403);
+    assert.equal((await c.req('admin/action', { action: 'campaign.video_confirm', id: vc.id, path: ticket.data.path }, CR1.cookie)).status, 401);
+
+    await admin({ action: 'campaign.video_upload_url', id: vc.id, filename: 'x.exe', contentType: 'application/x-msdownload', size: 10 }, 400);
+    await admin({ action: 'campaign.video_upload_url', id: vc.id, filename: 'x.mp4', contentType: 'video/mp4', size: 999999999999 }, 400);
+    await admin({ action: 'campaign.video_upload_url', id: 'c_missing', filename: 'x.mp4', contentType: 'video/mp4', size: 10 }, 404);
+    await admin({ action: 'campaign.video_confirm', id: vc.id, path: 'c/other/' + 'a'.repeat(32) + '.mp4' }, 400);
+    await admin({ action: 'campaign.video_confirm', id: vc.id, path: ticket.data.path });
+    let campView = (await state(CR1.cookie)).campaigns.find(x => x.id === vc.id);
+    assert.equal(campView.sourceVideo, ticket.data.publicUrl);
+    assert.equal((await state('')).campaigns.find(x => x.id === vc.id).sourceVideo, '');
+    assert.equal((await c.req('admin?section=campaigns&q=Video%20Source', undefined, '', ownerHeaders())).data.items[0].sourceVideoUrl, ticket.data.publicUrl);
+
+    // Agency edits and creator submissions cannot change or add the admin source video.
+    await c.post('campaign', camp({ id: vc.id, title: 'Video Source Campaign', source_video: '', sourceVideo: '' }), A1.cookie);
+    campView = (await state(CR1.cookie)).campaigns.find(x => x.id === vc.id);
+    assert.equal(campView.sourceVideo, ticket.data.publicUrl);
+    await c.post('join', { id: vc.id }, CR1.cookie);
+    await c.post('submit', { campaign: vc.id, platform: 'YouTube', url: 'https://youtu.be/videosourceclip', views: 10, rights: true }, CR1.cookie);
+    assert.equal((await state(CR1.cookie)).submissions.find(s => s.campaign === vc.id).url, 'https://youtu.be/videosourceclip');
+
+    // Replacing and removing cleans up the previous storage object.
+    const ticket2 = await admin({ action: 'campaign.video_upload_url', id: vc.id, filename: 'source.webm', contentType: 'video/webm', size: 2048 });
+    await admin({ action: 'campaign.video_confirm', id: vc.id, path: ticket2.data.path });
+    assert.ok(calls.some(x => x.method === 'DELETE' && x.url === 'https://proj.supabase.co/storage/v1/object/campaign-videos' && JSON.parse(x.body).prefixes[0] === ticket.data.path));
+    await admin({ action: 'campaign.video_remove', id: vc.id });
+    assert.equal((await state(CR1.cookie)).campaigns.find(x => x.id === vc.id).sourceVideo, '');
+    await admin({ action: 'campaign.video_remove', id: vc.id }, 409);
+    assert.ok(calls.some(x => x.method === 'DELETE' && JSON.parse(x.body).prefixes[0] === ticket2.data.path));
+
+    // Missing storage configuration fails closed instead of accepting an upload.
+    env.SUPABASE_SERVICE_ROLE_KEY = '';
+    await admin({ action: 'campaign.video_upload_url', id: vc.id, filename: 'source.mp4', contentType: 'video/mp4', size: 10 }, 503);
+  } finally {
+    globalThis.fetch = origFetch;
+    for (const [key, value] of Object.entries(prior)) {
+      if (value === undefined) delete env[key]; else env[key] = value;
+    }
+  }
+});
 await check('payout approval, rejection and manual transfer reconciliation move ledger buckets', async () => {
   const admin = (body, expected = 200) => c.post('admin/action', body, '', expected, ownerHeaders());
   const [p1, p2] = (await state(CR1.cookie)).payouts;

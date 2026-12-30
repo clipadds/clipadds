@@ -80,6 +80,102 @@ const list = (v, ls, min = 0) => {
 };
 const hosts = { Instagram: ['instagram.com'], YouTube: ['youtube.com', 'youtu.be'], TikTok: ['tiktok.com'], X: ['x.com', 'twitter.com'] };
 
+// ---------- admin-only campaign source videos (Supabase Storage) ----------
+// Creators never upload video files. Only the site owner (/api/admin*) can request
+// a signed upload URL, and the browser uploads the file straight to Supabase Storage.
+const videoTypes = { 'video/mp4': 'mp4', 'video/webm': 'webm', 'video/quicktime': 'mov', 'video/x-m4v': 'm4v' };
+const VIDEO_MAX_DEFAULT = 200 * 1024 * 1024;
+const videoBucket = env => {
+  const b = String(env.CLIPADDS_VIDEO_BUCKET || 'campaign-videos').trim();
+  if (!/^[a-z0-9][a-z0-9_-]{1,62}$/i.test(b)) fail(503, 'Video storage bucket name is invalid. Check CLIPADDS_VIDEO_BUCKET.');
+  return b;
+};
+const videoMaxBytes = env => {
+  const n = Number(env.CLIPADDS_VIDEO_MAX_BYTES);
+  return Number.isFinite(n) && n >= 1024 ? Math.min(Math.floor(n), 2 * 1024 * 1024 * 1024) : VIDEO_MAX_DEFAULT;
+};
+const storageBase = env => {
+  const raw = String(env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+  let u;
+  try { u = new URL(raw); } catch { fail(503, 'Video storage is not configured. Add SUPABASE_SERVICE_ROLE_KEY and SUPABASE_URL in Vercel, then redeploy.'); }
+  if (u.protocol !== 'https:' || u.username || u.password) fail(503, 'Video storage requires a valid HTTPS SUPABASE_URL.');
+  return raw;
+};
+const storageKey = env => {
+  const key = String(env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+  if (!key) fail(503, 'Video storage is not configured. Add SUPABASE_SERVICE_ROLE_KEY in Vercel, then redeploy.');
+  return key;
+};
+const videoPublicUrl = (env, path) => {
+  if (!path) return '';
+  const base = String(env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+  const bucket = String(env.CLIPADDS_VIDEO_BUCKET || 'campaign-videos').trim();
+  if (!/^https:\/\//i.test(base) || !/^[a-z0-9][a-z0-9_-]{1,62}$/i.test(bucket)) return '';
+  return base + '/storage/v1/object/public/' + encodeURIComponent(bucket) + '/' + path.split('/').map(encodeURIComponent).join('/');
+};
+async function storageRequest(url, key, options = {}) {
+  try {
+    return await fetch(url, {
+      ...options,
+      signal: AbortSignal.timeout(20000),
+      headers: { apikey: key, Authorization: 'Bearer ' + key, ...(options.headers || {}) }
+    });
+  } catch { fail(502, 'Video storage could not be reached. Try again.'); }
+}
+async function ensureVideoBucket(env, base, key, bucket) {
+  const bucketUrl = base + '/storage/v1/bucket/' + encodeURIComponent(bucket);
+  const current = await storageRequest(bucketUrl, key);
+  if (current.ok) {
+    const info = await getJsonOrNull(current);
+    if (info && info.public === false) fail(503, 'The Supabase Storage bucket "' + bucket + '" must be public for campaign source videos.');
+    return;
+  }
+  if (current.status !== 404 && current.status !== 400) fail(502, 'Could not check video storage. Verify SUPABASE_SERVICE_ROLE_KEY and try again.');
+  const created = await storageRequest(base + '/storage/v1/bucket', key, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id: bucket, name: bucket, public: true })
+  });
+  if (!created.ok && created.status !== 409) {
+    const again = await storageRequest(bucketUrl, key);
+    if (!again.ok) fail(502, 'Could not create the "' + bucket + '" video bucket. Check Supabase Storage settings and the service role key.');
+    const info = await getJsonOrNull(again);
+    if (info && info.public === false) fail(503, 'The Supabase Storage bucket "' + bucket + '" must be public for campaign source videos.');
+  }
+}
+async function getJsonOrNull(response) {
+  try { return await response.json(); } catch { return null; }
+}
+async function createVideoUploadUrl(env, bucket, objectPath) {
+  const base = storageBase(env), key = storageKey(env);
+  await ensureVideoBucket(env, base, key, bucket);
+  const encodedPath = objectPath.split('/').map(encodeURIComponent).join('/');
+  const sign = await storageRequest(base + '/storage/v1/object/upload/sign/' + encodeURIComponent(bucket) + '/' + encodedPath, key, { method: 'POST' });
+  if (!sign.ok) fail(502, 'Could not prepare the video upload. Check the Supabase Storage bucket and service role key.');
+  const data = await getJsonOrNull(sign);
+  if (!data || typeof data.url !== 'string' || !data.url) fail(502, 'Video storage returned an invalid upload URL.');
+  const uploadUrl = /^https?:\/\//i.test(data.url) ? data.url : base + '/storage/v1' + (data.url.startsWith('/') ? data.url : '/' + data.url);
+  let token = '';
+  try { token = new URL(uploadUrl).searchParams.get('token') || ''; } catch { /* invalid URL handled below */ }
+  if (!token) fail(502, 'Video storage returned an invalid upload URL.');
+  return { uploadUrl, token, path: objectPath, publicUrl: videoPublicUrl(env, objectPath) };
+}
+async function deleteVideoObject(env, path) {
+  try {
+    if (!path) return;
+    const base = String(env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+    const key = String(env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+    const bucket = String(env.CLIPADDS_VIDEO_BUCKET || 'campaign-videos').trim();
+    if (!/^https:\/\//i.test(base) || !key || !/^[a-z0-9][a-z0-9_-]{1,62}$/i.test(bucket)) return;
+    await fetch(base + '/storage/v1/object/' + encodeURIComponent(bucket), {
+      method: 'DELETE',
+      signal: AbortSignal.timeout(10000),
+      headers: { apikey: key, Authorization: 'Bearer ' + key, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prefixes: [path] })
+    });
+  } catch { /* best-effort cleanup; the database remains the source of truth */ }
+}
+
 // ---------- database helpers ----------
 const dbp = (env, sql, ...args) => env.DB.prepare(sql).bind(...args);
 const one = (env, sql, ...args) => dbp(env, sql, ...args).first();
@@ -171,8 +267,8 @@ async function walletFor(env, uid) {
 }
 
 // ---------- state ----------
-function campaign(r) {
-  return { ...r, platforms: JSON.parse(r.platforms), targets: JSON.parse(r.targets), cover: r.brand.slice(0, 11), color: '#8a434b', spent: Number(r.spent || 0), suspended: r.moderation === 'Suspended', moderationNote: r.moderation_note || '' };
+function campaign(r, env, includeVideo = false) {
+  return { ...r, platforms: JSON.parse(r.platforms), targets: JSON.parse(r.targets), cover: r.brand.slice(0, 11), color: '#8a434b', spent: Number(r.spent || 0), suspended: r.moderation === 'Suspended', moderationNote: r.moderation_note || '', sourceVideo: includeVideo ? videoPublicUrl(env, r.source_video || '') : '' };
 }
 const campSql = `SELECT c.*,COALESCE((SELECT SUM(s.reward) FROM submissions s WHERE s.campaign=c.id AND s.status='Approved'),0) AS spent FROM campaigns c`;
 
@@ -204,7 +300,7 @@ async function state(req, env) {
     authenticated: !!u,
     profile: u ? { id: u.id, name: u.name, email: u.email, creatorHandle: u.creator_handle, emailVerified: !!u.email_verified, googleLinked: !!googleIdentity, avatarUrl: googleIdentity?.avatar_url || '' } : { id: '', name: '', email: '', creatorHandle: '', emailVerified: false },
     role: u?.role || 'creator',
-    campaigns: cs.map(campaign),
+    campaigns: cs.map(c => campaign(c, env, !!u)),
     joined,
     submissions: ss,
     payouts,
@@ -570,6 +666,47 @@ async function adminAction(req, env, b) {
     if (!changed(results[0])) fail(409, 'Only an approved payout request can be marked as paid.');
     return { ok: true };
   }
+  if (action === 'campaign.video_upload_url') {
+    const c = await one(env, 'SELECT id FROM campaigns WHERE id=?', tid);
+    if (!c) fail(404, 'Campaign not found.');
+    if (!/^[A-Za-z0-9_-]+$/.test(tid)) fail(400, 'Invalid campaign id.');
+    const ct = String(b.contentType || '').split(';')[0].trim().toLowerCase();
+    const ext = videoTypes[ct];
+    if (!ext) fail(400, 'Choose an MP4, WebM, MOV or M4V video file.');
+    const max = videoMaxBytes(env);
+    const size = Number(b.size);
+    if (!Number.isSafeInteger(size) || size < 1 || size > max) fail(400, 'The video must be ' + Math.round(max / (1024 * 1024)) + ' MB or smaller.');
+    const bucket = videoBucket(env);
+    const objectPath = 'c/' + tid + '/' + rand(16) + '.' + ext;
+    const signed = await createVideoUploadUrl(env, bucket, objectPath);
+    return { ok: true, bucket, maxBytes: max, apikey: String(env.SUPABASE_ANON_KEY || '').trim(), ...signed };
+  }
+  if (action === 'campaign.video_confirm') {
+    const path = typeof b.path === 'string' ? b.path.trim() : '';
+    const expected = new RegExp('^c/' + tid.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '/[a-f0-9]{32}\\.(?:mp4|webm|mov|m4v)$');
+    if (!expected.test(path)) fail(400, 'Invalid video upload path.');
+    const c = await one(env, 'SELECT id, source_video FROM campaigns WHERE id=?', tid);
+    if (!c) fail(404, 'Campaign not found.');
+    const results = await batch(env, [
+      dbp(env, 'UPDATE campaigns SET source_video=?, updated=? WHERE id=?', path, stamp, tid),
+      dbp(env, "INSERT INTO audit_logs(id,actor,action,target_type,target_id,detail,created) SELECT ?,?,'campaign.video_attach','campaign',c.id,?,? FROM campaigns c WHERE c.id=? AND c.source_video=? AND c.updated=?", id('a'), actor, 'Source video uploaded: ' + path, stamp, tid, path, stamp)
+    ]);
+    if (!changed(results[0])) fail(404, 'Campaign not found.');
+    if (c.source_video && c.source_video !== path) await deleteVideoObject(env, c.source_video);
+    return { ok: true, sourceVideoUrl: videoPublicUrl(env, path) };
+  }
+  if (action === 'campaign.video_remove') {
+    const c = await one(env, 'SELECT id, source_video FROM campaigns WHERE id=?', tid);
+    if (!c) fail(404, 'Campaign not found.');
+    if (!c.source_video) fail(409, 'This campaign has no source video.');
+    const results = await batch(env, [
+      dbp(env, "UPDATE campaigns SET source_video='', updated=? WHERE id=? AND source_video<>''", stamp, tid),
+      dbp(env, "INSERT INTO audit_logs(id,actor,action,target_type,target_id,detail,created) SELECT ?,?,'campaign.video_remove','campaign',c.id,?,? FROM campaigns c WHERE c.id=? AND c.source_video='' AND c.updated=?", id('a'), actor, 'Source video removed', stamp, tid, stamp)
+    ]);
+    if (!changed(results[0])) fail(409, 'This campaign has no source video.');
+    await deleteVideoObject(env, c.source_video);
+    return { ok: true };
+  }
   fail(400, 'Unknown admin action.');
 }
 
@@ -582,7 +719,7 @@ const adminSections = {
   },
   campaigns: {
     from: 'campaigns t JOIN users u ON u.id = t.owner',
-    select: "t.id, t.brand, t.title, t.category, t.status, t.moderation, t.moderation_note AS moderationNote, t.budget, t.rate, t.funding, u.email AS ownerEmail, (SELECT COALESCE(SUM(s.reward),0) FROM submissions s WHERE s.campaign=t.id AND s.status='Approved') AS spent, t.created, t.updated",
+    select: "t.id, t.brand, t.title, t.category, t.status, t.moderation, t.moderation_note AS moderationNote, t.budget, t.rate, t.funding, t.source_video AS sourceVideo, u.email AS ownerEmail, (SELECT COALESCE(SUM(s.reward),0) FROM submissions s WHERE s.campaign=t.id AND s.status='Approved') AS spent, t.created, t.updated",
     search: "(t.title || ' ' || t.brand || ' ' || u.email)", filters: { status: campaignStatuses, moderation: ['Normal', 'Suspended'] }, order: 't.created DESC, t.rowid DESC'
   },
   submissions: {
@@ -655,6 +792,7 @@ async function adminList(env, url) {
   const clause = where.length ? ' WHERE ' + where.join(' AND ') : '';
   const total = Number((await one(env, 'SELECT COUNT(*) AS n FROM ' + cfg.from + clause, ...args))?.n || 0);
   const items = await all(env, 'SELECT ' + cfg.select + ' FROM ' + cfg.from + clause + ' ORDER BY ' + cfg.order + ' LIMIT ? OFFSET ?', ...args, limit, (page - 1) * limit);
+  if (section === 'campaigns') for (const item of items) item.sourceVideoUrl = videoPublicUrl(env, item.sourceVideo || '');
   return { section, items, total, page, limit, pages: Math.max(1, Math.ceil(total / limit)) };
 }
 

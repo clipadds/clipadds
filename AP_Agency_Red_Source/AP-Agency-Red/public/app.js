@@ -410,7 +410,7 @@ function workspace() {
           </button>
           ${bell}
           <button type="button" class="top-avatar" data-go="settings" aria-label="Account settings" title="Account settings">${esc(initial)}</button>
-          ${button(icon('plus', 17) + (creator ? 'Submit video' : 'New campaign'), creator ? 'submit' : 'newCampaign', 'primary')}
+          ${button(icon('plus', 17) + (creator ? 'Submit clip' : 'New campaign'), creator ? 'submit' : 'newCampaign', 'primary')}
         </div>
       </header>
       <div class="workspace-content">
@@ -584,11 +584,11 @@ function submissions() {
     const flag = agency && s.adminFlag ? '<br><small class="reason-note flagged">Admin flag: ' + esc(s.adminFlag) + '</small>' : '';
     return '<tr><td><strong>' + esc(findCampaign(s.campaign)?.title || 'Unknown campaign') + '</strong>' + (agency ? '<br><small style="color:var(--muted)">' + esc(s.creator) + '</small>' : '') + '</td><td>' + icon(platforms[s.platform] || 'link', 16) + ' ' + esc(s.platform) + '</td><td>' + urlLink(s) + '</td><td>' + number(s.views) + '</td><td>' + status(s.status) + note + flag + '</td><td>' + money(earnings(s)) + '</td><td>' + (agency ? (s.status === 'Pending' ? button('Review', 'review', 'primary small', 'data-id="' + s.id + '"') : button('Details', 'review', 'outline small', 'data-id="' + s.id + '"')) : esc(s.created)) + '</td></tr>';
   }).join('');
-  return heading(agency ? 'Review submissions' : 'My submissions', agency ? 'Review submitted links, record eligible views and approve or reject with a reason.' : 'Track your content, views and reward status.', agency ? button(icon('download', 17) + 'Export CSV', 'exportSubmissions', 'outline') : button(icon('plus', 17) + 'Submit video', 'submit', 'primary')) +
+  return heading(agency ? 'Review submissions' : 'My submissions', agency ? 'Review submitted links, record eligible views and approve or reject with a reason.' : 'Track your submitted clip links, views and reward status.', agency ? button(icon('download', 17) + 'Export CSV', 'exportSubmissions', 'outline') : button(icon('plus', 17) + 'Submit clip', 'submit', 'primary')) +
     '<div class="filter-tabs" role="group" aria-label="Status">' + tabs + '</div>' +
     (ss.length
       ? '<div class="table-wrap"><table><thead><tr><th>Campaign</th><th>Platform</th><th>Video</th><th>Views</th><th>Status</th><th>Reward</th><th>' + (agency ? 'Review' : 'Submitted') + '</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
-      : empty(agency ? 'No submissions to review' : 'No submissions', agency ? 'No submissions match this filter.' : 'No submissions match this filter. Join a campaign, publish a post and submit its link for review.', agency ? '' : button('Submit a video', 'submit', 'primary')));
+      : empty(agency ? 'No submissions to review' : 'No submissions', agency ? 'No submissions match this filter.' : 'No submissions match this filter. Join a campaign, publish a clip and submit its public link for review.', agency ? '' : button('Submit a clip', 'submit', 'primary')));
 }
 
 // ---------------------------------------------------------------------------
@@ -1049,7 +1049,7 @@ function showCampaign(id) {
   const open = canJoin(c);
   let actions = '';
   if (mine) actions = button('Edit campaign', 'editCampaign', 'outline', 'data-id="' + esc(id) + '"');
-  else if (joined) actions = (open ? button('Submit video', 'submit', 'primary', 'data-id="' + esc(id) + '"') : '') + button('Leave campaign', 'leave', 'outline', 'data-id="' + esc(id) + '"');
+  else if (joined) actions = (open ? button('Submit clip', 'submit', 'primary', 'data-id="' + esc(id) + '"') : '') + button('Leave campaign', 'leave', 'outline', 'data-id="' + esc(id) + '"');
   else actions = button('Join campaign', 'join', 'primary', 'data-id="' + esc(id) + '" ' + (open ? '' : 'disabled'));
   const reason = c.suspended ? 'Suspended by Clipadds administration' + (c.moderationNote ? ': ' + c.moderationNote : '') : c.status !== 'Active' ? 'This campaign is ' + c.status.toLowerCase() + ' and not accepting new creators' : !win.started ? 'This campaign starts on ' + c.starts : win.ended ? 'This campaign ended on ' + c.ends : '';
   openModal(c.title, c.brand + ' · ' + c.category, cover(c) +
@@ -1057,6 +1057,7 @@ function showCampaign(id) {
     '<div class="progress"><span style="width:' + Math.min(100, spent(c) / c.budget * 100) + '%"></span></div>' +
     '<div class="budget-row"><span>' + money(spent(c)) + ' rewarded</span><span>' + status(c.suspended ? 'Suspended' : c.status) + '</span></div>' +
     (reason ? notice(esc(reason), 'warn-line') : '') +
+    (c.sourceVideo ? '<div class="modal-info"><strong>Source video (uploaded by Clipadds admin)</strong><video controls preload="metadata" playsinline src="' + esc(c.sourceVideo) + '" style="width:100%;max-height:360px;border-radius:12px;background:#000;display:block;margin:8px 0 6px"></video><small>Only the Clipadds admin can upload source videos. Create your clip from this source, publish it on the selected platform and submit its public clip link.</small></div>' : '') +
     '<div class="modal-info">' +
       (c.objective ? '<strong>Objective</strong><br>' + esc(c.objective) + '<br><br>' : '') +
       '<strong>Campaign brief</strong><br>' + esc(c.description) + '<br><br>' +
@@ -1145,18 +1146,18 @@ function submitModal(id) {
   if (!signed('creator')) return;
   if (!state.profile.emailVerified) { toast('Verify your email address before submitting posts.'); verifyEmail(); return; }
   const cs = state.campaigns.filter(c => state.joined.includes(c.id) && canJoin(c));
-  if (!cs.length) { openModal('Submit your video', 'Join an active campaign before submitting content.', button('Discover campaigns', 'browse', 'primary')); return; }
+  if (!cs.length) { openModal('Submit your clip', 'Join an active campaign before submitting a clip link.', button('Discover campaigns', 'browse', 'primary')); return; }
   const chosen = cs.find(c => c.id === id) || cs[0];
   const brief = c => 'Brief: ' + c.description + ' · Rules: ' + c.requirements + ' · Target markets: ' + marketNames(c.targets);
-  openModal('Submit a video', 'Add a published post and enter its current views for manual review.', `
+  openModal('Submit a clip', 'Add your published clip link and enter its current views for manual review. Only Clipadds admin can upload source videos; creators submit a public clip link.', `
     <form id="submit-form" class="form-stack" novalidate>
       <div class="form-group"><label for="sub-campaign">Campaign</label><select name="campaign" id="sub-campaign" required>${cs.map(c => '<option value="' + esc(c.id) + '" ' + (c.id === chosen.id ? 'selected' : '') + '>' + esc(c.title) + '</option>').join('')}</select><small id="sub-brief">${esc(brief(chosen))}</small></div>
       <div class="form-group"><label for="sub-platform">Platform</label><select name="platform" id="sub-platform"></select></div>
-      <div class="form-group"><label for="sub-url">Public post URL</label><input class="field" name="url" id="sub-url" type="url" required placeholder="https://www.instagram.com/reel/…" autocomplete="off"><small>Use the public HTTPS link to your published post on the selected platform. Each post can be submitted once.</small></div>
+      <div class="form-group"><label for="sub-url">Public clip URL</label><input class="field" name="url" id="sub-url" type="url" required placeholder="https://www.instagram.com/reel/…" autocomplete="off"><small>Use the public HTTPS link to your published clip on the selected platform. Each post can be submitted once. Video files cannot be uploaded by creators.</small></div>
       <div class="form-group"><label for="sub-views">Current views (manual)</label><input class="field" name="views" id="sub-views" type="number" min="0" max="1000000000" step="1" required placeholder="1000"><small>Views are not verified automatically. The agency enters the eligible view count during review.</small></div>
       <label class="check-single"><input type="checkbox" name="rights" id="sub-rights" required> I own this post and have the rights and permissions required by the campaign brief, including any music, footage or brand material used.</label>
       <div class="error" id="form-error" role="alert"></div>
-      <button class="btn primary" type="submit">Submit for review</button>
+      <button class="btn primary" type="submit">Submit clip link for review</button>
     </form>`);
   const populate = () => { const c = findCampaign($('#sub-campaign').value); if (!c) return; $('#sub-platform').innerHTML = c.platforms.map(x => '<option>' + esc(x) + '</option>').join(''); $('#sub-brief').textContent = brief(c); };
   populate();

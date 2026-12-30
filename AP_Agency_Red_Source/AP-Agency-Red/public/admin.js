@@ -80,6 +80,11 @@ const ACTIONS = {
     text: 'The suspension is lifted. Joining, submissions and reward approvals become available again if the campaign status and dates allow it. The agency owner is notified.',
     fields: [{ name: 'reason', label: 'Reason (shared with the agency owner and written to the audit log)', type: 'textarea', required: true, min: 3, max: 500, placeholder: 'Why is this campaign being restored?' }]
   },
+  'campaign.video_remove': {
+    title: 'Remove source video', confirm: 'Remove source video', done: 'Source video removed', danger: true,
+    text: 'Creators will no longer see a source video for this campaign. The stored file is also removed from Supabase Storage. This is recorded in the audit log.',
+    fields: []
+  },
   'submission.flag': {
     title: 'Flag submission', confirm: 'Flag submission', done: 'Submission flagged', danger: true,
     text: 'A flag note is attached to the submission and shown to the campaign owner and administrators. Flagging does not change the submission status or reward; the reviewer still decides whether to approve or reject a pending post.',
@@ -142,8 +147,15 @@ const SECTIONS = {
       ['rate', 'Rate / 1K', r => esc(money(r.rate))],
       ['budget', 'Budget / recorded', r => esc(money(r.budget)) + '<br><small class="admin-detail">' + esc(money(r.spent)) + ' recorded</small>'],
       ['status', 'Status', r => pill(r.status) + (r.moderation === 'Suspended' ? ' ' + pill('Suspended') : '') + '<br><small class="admin-detail">' + esc(r.funding === 'unfunded' ? 'Unfunded test campaign' : r.funding) + '</small>'],
+      ['sourceVideo', 'Source video', r => r.sourceVideoUrl ? '<a href="' + esc(r.sourceVideoUrl) + '" target="_blank" rel="noopener noreferrer">View video</a>' : '<span class="admin-detail">Not uploaded</span>'],
       ['created', 'Created', r => esc(when(r.created))],
-      ['actions', 'Actions', r => r.moderation === 'Suspended' ? actionButton('Restore', 'campaign.restore', r.id) : actionButton('Suspend', 'campaign.suspend', r.id, 'danger')]
+      ['actions', 'Actions', r => {
+        let out = r.sourceVideoUrl
+          ? actionButton('Replace video', 'campaign.video', r.id) + ' ' + actionButton('Remove video', 'campaign.video_remove', r.id, 'danger')
+          : actionButton('Upload video', 'campaign.video', r.id, 'primary');
+        out += ' ' + (r.moderation === 'Suspended' ? actionButton('Restore', 'campaign.restore', r.id) : actionButton('Suspend', 'campaign.suspend', r.id, 'danger'));
+        return out;
+      }]
     ]
   },
   submissions: {
@@ -293,6 +305,7 @@ function renderSection(d) {
     '<div class="panel">' +
       '<div class="panel-title"><div><h2>' + esc(cfg.title) + '</h2><p>' + esc(number(d.total)) + ' record' + (d.total === 1 ? '' : 's') + (d.section === 'audit' ? ' · read-only, newest first' : '') + '</p></div>' +
         (d.section === 'users' ? '<span class="admin-detail">Mobile, sign-in method and last login are shown for each account. Passwords, salts and session tokens are never returned by the API.</span>' : '') +
+        (d.section === 'campaigns' ? '<span class="admin-detail">Only the site owner can upload source videos. Creators can view the source video and submit a public clip link.</span>' : '') +
       '</div>' +
       '<form class="admin-filters" id="admin-filters" role="search">' +
         '<div class="search-box"><input type="search" name="q" id="admin-q" placeholder="Search ' + esc(cfg.title.toLowerCase()) + '…" aria-label="Search ' + esc(cfg.title.toLowerCase()) + '" maxlength="80" value="' + esc(view.q) + '"></div>' +
@@ -418,6 +431,76 @@ function openAction(action, id) {
 }
 
 // ---------------------------------------------------------------------------
+// Admin-only campaign source video upload
+// ---------------------------------------------------------------------------
+function uploadToSignedUrl(uploadUrl, file, contentType, onProgress, apikey = '') {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', uploadUrl);
+    xhr.setRequestHeader('Content-Type', contentType);
+    xhr.setRequestHeader('x-upsert', 'false');
+    xhr.setRequestHeader('cache-control', 'max-age=3600');
+    if (apikey) { xhr.setRequestHeader('apikey', apikey); xhr.setRequestHeader('Authorization', 'Bearer ' + apikey); }
+    xhr.upload.onprogress = e => { if (e.lengthComputable && e.total) onProgress(Math.round(e.loaded / e.total * 100)); };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) { onProgress(100); resolve(); }
+      else reject(new Error('Video storage rejected the upload (' + xhr.status + '). Check the file type, file size and the Supabase Storage bucket.'));
+    };
+    xhr.onerror = () => reject(new Error('Could not reach video storage. Check your internet connection and Supabase Storage CORS settings.'));
+    xhr.send(file);
+  });
+}
+
+function openVideoUpload(id) {
+  lastFocus = document.activeElement;
+  modalRoot.innerHTML = '<div class="modal-overlay" data-a="overlay"><div class="modal" role="dialog" aria-modal="true" aria-labelledby="video-title">' +
+    '<div class="modal-header"><div><h2 id="video-title">Upload source video</h2><p>Campaign ID: ' + esc(id) + '</p></div><button type="button" class="icon-btn" aria-label="Close dialog" data-a="modal-close">✕</button></div>' +
+    '<div class="modal-info">Only Clipadds administrators can upload campaign source videos. Creators can view this video and submit their published clip link; they cannot upload video files. Accepted formats: MP4, WebM, MOV, M4V (up to 200 MB; larger files may be limited by Supabase Storage).</div>' +
+    '<form id="video-form" class="form-stack" novalidate>' +
+      '<div class="form-group"><label for="video-file">Video file</label><input class="field" id="video-file" name="file" type="file" accept="video/mp4,video/webm,video/quicktime,video/x-m4v,.mp4,.webm,.mov,.m4v" required></div>' +
+      '<div id="video-progress" class="admin-detail" role="status"></div>' +
+      '<div class="error" id="video-error" role="alert"></div>' +
+      '<div class="form-actions"><button type="button" class="btn outline" data-a="modal-close">Cancel</button><button type="submit" class="btn primary">Upload video</button></div>' +
+    '</form></div></div>';
+  document.body.style.overflow = 'hidden';
+  const form = document.getElementById('video-form');
+  const fileInput = document.getElementById('video-file');
+  const err = document.getElementById('video-error');
+  const progress = document.getElementById('video-progress');
+  const submit = form.querySelector('button[type=submit]');
+  form.onsubmit = async e => {
+    e.preventDefault();
+    if (submit.disabled) return;
+    err.textContent = '';
+    const file = fileInput.files && fileInput.files[0];
+    if (!file) { err.textContent = 'Choose a video file to upload.'; return; }
+    const ext = String(file.name.split('.').pop() || '').toLowerCase();
+    const fallbackTypes = { mp4: 'video/mp4', webm: 'video/webm', mov: 'video/quicktime', m4v: 'video/x-m4v' };
+    const allowed = ['video/mp4', 'video/webm', 'video/quicktime', 'video/x-m4v'];
+    const contentType = allowed.includes(file.type) ? file.type : fallbackTypes[ext];
+    if (!contentType) { err.textContent = 'Choose an MP4, WebM, MOV or M4V video file.'; return; }
+    submit.disabled = true;
+    progress.textContent = 'Preparing secure upload…';
+    try {
+      const ticket = await request('/api/admin/action', { method: 'POST', body: { action: 'campaign.video_upload_url', id, filename: file.name, contentType, size: file.size } });
+      progress.textContent = 'Uploading ' + file.name + '…';
+      await uploadToSignedUrl(ticket.uploadUrl, file, contentType, pct => { progress.textContent = 'Uploading ' + file.name + ' · ' + pct + '%'; }, ticket.apikey);
+      progress.textContent = 'Saving source video…';
+      await request('/api/admin/action', { method: 'POST', body: { action: 'campaign.video_confirm', id, path: ticket.path } });
+      closeModal();
+      toast('Source video uploaded · recorded in the audit log');
+      await load();
+    } catch (ex) {
+      if (ex.code === 401) { showUnlock(ex.message); return; }
+      err.textContent = ex.message;
+      progress.textContent = '';
+      submit.disabled = false;
+    }
+  };
+  setTimeout(() => fileInput?.focus(), 20);
+}
+
+// ---------------------------------------------------------------------------
 // Event handling
 // ---------------------------------------------------------------------------
 document.addEventListener('click', e => {
@@ -441,7 +524,11 @@ document.addEventListener('click', e => {
     if (Number.isInteger(page) && page >= 1) { view.page = page; load().then(() => window.scrollTo({ top: 0, behavior: 'smooth' })); }
     return;
   }
-  if (kind === 'action') openAction(el.dataset.action, el.dataset.id);
+  if (kind === 'action') {
+    if (el.dataset.action === 'campaign.video') openVideoUpload(el.dataset.id);
+    else openAction(el.dataset.action, el.dataset.id);
+    return;
+  }
 });
 
 document.addEventListener('keydown', e => {
