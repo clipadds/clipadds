@@ -252,11 +252,16 @@ async function issueToken(env, uid, kind, ttlSeconds) {
   await run(env, 'INSERT INTO auth_tokens(token_hash,user_id,kind,expires,used,created) VALUES(?,?,?,?,0,?)', await digest(raw), uid, kind, now() + ttlSeconds, iso());
   return raw;
 }
+const devEmailLinks = env => (env.CLIPADDS_DEV_EMAIL_LINKS ?? env.AP_DEV_EMAIL_LINKS) === '1';
 const devLink = (env, kind, token) => {
-  const devLinks = (env.CLIPADDS_DEV_EMAIL_LINKS ?? env.AP_DEV_EMAIL_LINKS) === '1';
   const verifyLink = kind === 'verify' && env.CLIPADDS_SHOW_VERIFY_LINK === '1';
-  return devLinks || verifyLink ? '/#/' + kind + '/' + token : null;
+  return devEmailLinks(env) || verifyLink ? '/#/' + kind + '/' + token : null;
 };
+// Absolute links for emails always use the canonical production origin, except in the explicit
+// local adapter mode where localhost links are useful for development.
+const publicOrigin = env => env.CLIPADDS_DEV_EMAIL_LINKS === '1' && /^http:\/\/localhost:\d+$/.test(env.CLIPADDS_LOCAL_OAUTH_ORIGIN || '') ? env.CLIPADDS_LOCAL_OAUTH_ORIGIN : 'https://www.clipadds.com';
+const linkUrl = (env, kind, token) => publicOrigin(env) + '/#/' + kind + '/' + token;
+const htmlEscape = value => String(value).replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
 
 // ---------- wallet (ledger-derived) ----------
 const ledgerSum = `COALESCE(SUM(CASE type WHEN 'reward' THEN amount WHEN 'payout_requested' THEN -amount WHEN 'payout_rejected' THEN amount WHEN 'payout_paid' THEN -amount ELSE 0 END),0)`;
@@ -331,7 +336,8 @@ async function auth(req, env, path, b) {
     }
     const vt = await issueToken(env, uid, 'verify', 86400);
     const link = devLink(env, 'verify', vt);
-    return json({ ok: true, verificationRequired: true, ...(link ? { devVerifyLink: link } : {}) }, 200, { 'Set-Cookie': cookie(await session(env, uid)) });
+    const emailed = !devEmailLinks(env) && await sendAccountLinkEmail(env, e, 'verify', linkUrl(env, 'verify', vt));
+    return json({ ok: true, verificationRequired: true, ...(emailed ? { verificationEmailSent: true } : {}), ...(link ? { devVerifyLink: link } : {}) }, 200, { 'Set-Cookie': cookie(await session(env, uid)) });
   }
   const u = await one(env, 'SELECT id,email,password_hash,salt,status FROM users WHERE email=?', e);
   const h = await passwordHash(pw, u?.salt || '0'.repeat(32));
@@ -345,12 +351,9 @@ async function auth(req, env, path, b) {
 // ---------- email OTP sign-in verification ----------
 const otpCode = () => String(parseInt(rand(4), 16) % 1000000).padStart(6, '0');
 
-// Sends the 6-digit code through Resend or Brevo when an API key is configured.
-// Returns false when no provider is configured (the local adapter then shows the code in the app).
-async function sendOtpEmail(env, to, code) {
-  const subject = 'Your Clipadds verification code';
-  const text = 'Your Clipadds verification code is ' + code + '. It expires in 10 minutes.\n\nIf you did not try to sign in, you can ignore this email.';
-  const html = '<p>Your Clipadds verification code is:</p><p style="font-size:28px;font-weight:700;letter-spacing:6px">' + code + '</p><p>It expires in 10 minutes. If you did not try to sign in, you can ignore this email.</p>';
+// Sends transactional email through Resend or Brevo when an API key is configured.
+// Returns false when no provider is configured (the local adapter then shows codes/links in the app).
+async function sendEmail(env, to, subject, text, html, failureMessage) {
   const fromRaw = String(env.CLIPADDS_EMAIL_FROM || env.EMAIL_FROM || '').trim();
   if (env.RESEND_API_KEY) {
     const r = await fetch('https://api.resend.com/emails', {
@@ -359,7 +362,7 @@ async function sendOtpEmail(env, to, code) {
       headers: { Authorization: 'Bearer ' + env.RESEND_API_KEY, 'Content-Type': 'application/json' },
       body: JSON.stringify({ from: fromRaw || 'Clipadds <onboarding@resend.dev>', to: [to], subject, text, html })
     });
-    if (!r.ok) fail(502, 'Could not send the verification email. Try again later.');
+    if (!r.ok) fail(502, failureMessage);
     return true;
   }
   if (env.BREVO_API_KEY) {
@@ -371,10 +374,28 @@ async function sendOtpEmail(env, to, code) {
       headers: { 'api-key': env.BREVO_API_KEY, 'Content-Type': 'application/json' },
       body: JSON.stringify({ sender, to: [{ email: to }], subject, textContent: text, htmlContent: html })
     });
-    if (!r.ok) fail(502, 'Could not send the verification email. Try again later.');
+    if (!r.ok) fail(502, failureMessage);
     return true;
   }
   return false;
+}
+
+async function sendOtpEmail(env, to, code) {
+  const subject = 'Your Clipadds verification code';
+  const text = 'Your Clipadds verification code is ' + code + '. It expires in 10 minutes.\n\nIf you did not try to sign in, you can ignore this email.';
+  const html = '<p>Your Clipadds verification code is:</p><p style="font-size:28px;font-weight:700;letter-spacing:6px">' + code + '</p><p>It expires in 10 minutes. If you did not try to sign in, you can ignore this email.</p>';
+  return sendEmail(env, to, subject, text, html, 'Could not send the verification email. Try again later.');
+}
+
+async function sendAccountLinkEmail(env, to, kind, link) {
+  const verify = kind === 'verify';
+  const subject = verify ? 'Verify your Clipadds email address' : 'Reset your Clipadds password';
+  const action = verify ? 'Confirm your email address' : 'Reset your password';
+  const expires = verify ? '24 hours' : '1 hour';
+  const ignore = verify ? 'If you did not create a Clipadds account, you can ignore this email.' : 'If you did not request a password reset, you can ignore this email.';
+  const text = action + ' for Clipadds by opening this link:\n\n' + link + '\n\nThis link expires in ' + expires + ' and can be used once.\n\n' + ignore;
+  const html = '<p>' + action + ' for Clipadds:</p><p><a href="' + htmlEscape(link) + '">' + htmlEscape(link) + '</a></p><p>This link expires in ' + expires + ' and can be used once.</p><p>' + ignore + '</p>';
+  return sendEmail(env, to, subject, text, html, 'Could not send the email. Try again later.');
 }
 
 async function issueLoginOtp(env, u) {
@@ -433,21 +454,31 @@ async function resendVerify(env, u) {
   await run(env, "UPDATE auth_tokens SET used=1 WHERE user_id=? AND kind='verify' AND used=0", u.id);
   const token = await issueToken(env, u.id, 'verify', 86400);
   const link = devLink(env, 'verify', token);
-  return { ok: true, verificationRequired: true, ...(link ? { devVerifyLink: link } : {}) };
+  const emailed = !devEmailLinks(env) && await sendAccountLinkEmail(env, u.email, 'verify', linkUrl(env, 'verify', token));
+  return { ok: true, verificationRequired: true, ...(emailed ? { verificationEmailSent: true } : {}), ...(link ? { devVerifyLink: link } : {}) };
 }
 
 async function forgotPassword(req, env, b) {
   await limit(env, 'auth-ip:' + ipOf(req), 25);
   const e = email(b.email);
   await limit(env, 'forgot-email:' + e, 5, 3600);
-  const u = await one(env, "SELECT id FROM users WHERE email=? AND status='Active'", e);
+  const u = await one(env, "SELECT id,email FROM users WHERE email=? AND status='Active'", e);
   let link = null;
   if (u) {
     await run(env, "UPDATE auth_tokens SET used=1 WHERE user_id=? AND kind='reset' AND used=0", u.id);
-    link = devLink(env, 'reset', await issueToken(env, u.id, 'reset', 3600));
+    const token = await issueToken(env, u.id, 'reset', 3600);
+    link = devLink(env, 'reset', token);
+    if (!devEmailLinks(env)) {
+      try {
+        await sendAccountLinkEmail(env, u.email, 'reset', linkUrl(env, 'reset', token));
+      } catch {
+        // Keep the forgot-password response identical for existing and unknown accounts even if
+        // the email provider fails, so the endpoint cannot be used to enumerate accounts.
+      }
+    }
   }
   // Same response whether or not the account exists, so the endpoint cannot enumerate emails.
-  return { ok: true, message: 'If an account exists for that email, a password reset link has been created.', ...(link ? { devResetLink: link } : {}) };
+  return { ok: true, message: 'If an account exists for that email, a password reset link has been emailed to it.', ...(link ? { devResetLink: link } : {}) };
 }
 
 async function resetPassword(req, env, b) {

@@ -270,7 +270,7 @@
       link = '/#/reset/' + issueToken(db, u.id, 'reset', 3600);
       save(db);
     }
-    return { ok: true, message: 'If an account exists for that email, a password reset link has been created.', ...(link ? { devResetLink: link } : {}) };
+    return { ok: true, message: 'If an account exists for that email, a password reset link has been emailed to it.', ...(link ? { devResetLink: link } : {}) };
   }
 
   async function resetPassword(db, b) {

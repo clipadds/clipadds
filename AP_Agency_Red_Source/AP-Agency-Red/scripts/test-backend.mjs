@@ -44,6 +44,74 @@ await check('verification and reset tokens are never returned when dev links are
   const forgot = await p.post('password/forgot', { email: 'noleak@example.test' });
   assert.equal('devResetLink' in forgot.data, false);
 });
+await check('account-link emails deliver verification and reset links through Resend and Brevo', async () => {
+  const originalFetch = globalThis.fetch;
+  const sent = [];
+  globalThis.fetch = async (input, init = {}) => {
+    const url = typeof input === 'string' ? input : input.url;
+    if (url.startsWith('https://api.resend.com/') || url.startsWith('https://api.brevo.com/')) {
+      sent.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+      return new Response(JSON.stringify({ id: 'mock-email' }), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
+    return originalFetch(input, init);
+  };
+  try {
+    const { env: mailEnv } = await makeEnv({ devLinks: false });
+    mailEnv.RESEND_API_KEY = 're_test_key';
+    mailEnv.CLIPADDS_EMAIL_FROM = 'Clipadds <auth@clipadds.com>';
+    const m = makeClient(mailEnv);
+    const reg = await m.post('register', { email: 'mail-user@example.test', name: 'Mail User', role: 'creator', password: PASSWORD });
+    assert.equal(reg.data.verificationRequired, true);
+    assert.equal(reg.data.verificationEmailSent, true);
+    assert.equal('devVerifyLink' in reg.data, false);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].url, 'https://api.resend.com/emails');
+    assert.equal(sent[0].headers.Authorization, 'Bearer re_test_key');
+    assert.equal(sent[0].body.from, 'Clipadds <auth@clipadds.com>');
+    assert.deepEqual(sent[0].body.to, ['mail-user@example.test']);
+    assert.equal(sent[0].body.subject, 'Verify your Clipadds email address');
+    const vlink = /https:\/\/www\.clipadds\.com\/#\/verify\/[a-f0-9]{64}/.exec(sent[0].body.text);
+    assert.ok(vlink, 'verification email must include the canonical verify link');
+    assert.ok(sent[0].body.html.includes(vlink[0]));
+    await m.post('verify/confirm', { token: tokenFromLink(vlink[0]) });
+    assert.equal((await m.req('state', undefined, reg.cookie)).data.profile.emailVerified, true);
+
+    // Resending from the workspace sends a fresh verification email.
+    const reg2 = await m.post('register', { email: 'mail-resend@example.test', name: 'Resend User', role: 'creator', password: PASSWORD });
+    const resent = await m.post('verify/resend', {}, reg2.cookie);
+    assert.equal(resent.data.verificationEmailSent, true);
+    assert.equal('devVerifyLink' in resent.data, false);
+    assert.equal(sent.length, 3);
+    assert.equal(sent[2].body.to[0], 'mail-resend@example.test');
+
+    // Password reset falls back to Brevo and still never exposes the reset link.
+    delete mailEnv.RESEND_API_KEY;
+    mailEnv.BREVO_API_KEY = 'xkeysib-test-key';
+    const forgot = await m.post('password/forgot', { email: 'mail-user@example.test' });
+    assert.equal(forgot.data.ok, true);
+    assert.equal('devResetLink' in forgot.data, false);
+    const brevo = sent[sent.length - 1];
+    assert.equal(brevo.url, 'https://api.brevo.com/v3/smtp/email');
+    assert.equal(brevo.headers['api-key'], 'xkeysib-test-key');
+    assert.deepEqual(brevo.body.sender, { name: 'Clipadds', email: 'auth@clipadds.com' });
+    assert.deepEqual(brevo.body.to, [{ email: 'mail-user@example.test' }]);
+    assert.equal(brevo.body.subject, 'Reset your Clipadds password');
+    const rlink = /https:\/\/www\.clipadds\.com\/#\/reset\/[a-f0-9]{64}/.exec(brevo.body.textContent);
+    assert.ok(rlink, 'reset email must include the canonical reset link');
+    assert.ok(brevo.body.htmlContent.includes(rlink[0]));
+    await m.post('password/reset', { token: tokenFromLink(rlink[0]), password: 'a-new-long-password' });
+    await m.post('login', { email: 'mail-user@example.test', password: 'a-new-long-password' });
+
+    // Unknown accounts still get the same generic response and no email.
+    const before = sent.length;
+    const unknown = await m.post('password/forgot', { email: 'mail-unknown@example.test' });
+    assert.equal(unknown.data.ok, true);
+    assert.equal('devResetLink' in unknown.data, false);
+    assert.equal(sent.length, before);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 await check('registration validation rejects bad roles, weak passwords, duplicates and bad payloads', async () => {
   await c.post('register', { email: 'creator1@example.test', name: 'Dup', role: 'creator', password: PASSWORD }, '', 409);
   await c.post('register', { email: 'x@example.test', name: 'Admin?', role: 'admin', password: PASSWORD }, '', 400);

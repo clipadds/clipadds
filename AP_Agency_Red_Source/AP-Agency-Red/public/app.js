@@ -866,7 +866,7 @@ function start(role = undefined, view = 'register') {
       const res = await api(login ? 'login' : 'register', payload);
       if (login && res.otpRequired) { otpModal(res, payload); return; }
       await sync();
-      const showVerify = !login && res.devVerifyLink;
+      const showVerify = !login && (res.devVerifyLink || res.verificationEmailSent);
       // The hashchange handler normally closes open modals; keep the post-registration
       // verification modal open across the navigation to the workspace.
       const target = 'app/overview';
@@ -875,7 +875,7 @@ function start(role = undefined, view = 'register') {
       goto('overview');
       if (route === 'overview') workspace();
       toast('Welcome, ' + state.profile.name);
-      if (showVerify) verifyModal(res.devVerifyLink, afterAuth);
+      if (showVerify) verifyModal(res.devVerifyLink || null, afterAuth, !!res.verificationEmailSent);
       else afterAuth();
     } catch (err) { formError(err.message); }
     finally { busy = false; b.disabled = false; }
@@ -891,12 +891,12 @@ function afterAuth() {
 }
 
 function forgotModal() {
-  openModal('Reset your password', 'Enter your account email to create a single-use reset link.', `
+  openModal('Reset your password', 'Enter your account email and we will send a single-use reset link.', `
     <form id="forgot-form" class="form-stack" novalidate>
       <div class="form-group"><label for="forgot-email">Email address</label><input class="field" id="forgot-email" name="email" type="email" required maxlength="120" autocomplete="email" placeholder="you@example.com"></div>
       <div id="forgot-result" aria-live="polite"></div>
       <div class="error" id="form-error" role="alert"></div>
-      <button class="btn primary fullwidth" type="submit">Create reset link</button>
+      <button class="btn primary fullwidth" type="submit">Send reset link</button>
       <button class="btn outline fullwidth" type="button" data-action="loginView">Back to sign in</button>
     </form>`);
   $('#forgot-form').onsubmit = async e => {
@@ -911,7 +911,7 @@ function forgotModal() {
       const note = 'Email delivery is not connected in this environment, so the link is shown here instead of being emailed. It expires in one hour and works once.';
       $('#forgot-result').innerHTML = res.devResetLink
         ? '<p class="success-note">' + icon('check', 18) + ' Reset link created for this local environment.</p>' + linkBox(res.devResetLink, 'Local development reset link', note)
-        : '<p class="success-note">' + icon('check', 18) + ' ' + esc(res.message || 'If an account exists for that email, a reset link has been created.') + '</p>';
+        : '<p class="success-note">' + icon('check', 18) + ' ' + esc(res.message || 'If an account exists for that email, a password reset link has been emailed to it.') + '</p>';
     } catch (err) { formError(err.message); }
     finally { busy = false; b.disabled = false; }
   };
@@ -969,15 +969,20 @@ function otpModal(data, credentials) {
 }
 
 let verifyLink = null;
-function verifyModal(link, onClose) {
+function verifyModal(link, onClose, emailed) {
   verifyLink = link || null;
   verifyCallback = onClose || null;
   const note = 'Email delivery is not connected in this environment, so the single-use verification link is shown here instead of being emailed. It expires in 24 hours.';
-  const body = '<p class="modal-text">Confirm the email address for <strong>' + esc(state.profile.email) + '</strong> to unlock campaigns, submissions and payouts.</p>' +
-    (link ? linkBox(link, 'Verification link', note) : notice('Email delivery is not connected in this environment, so the link could not be sent automatically. Email delivery is a later stage; an administrator can still assist with verification.')) +
+  const content = link
+    ? linkBox(link, 'Verification link', note)
+    : emailed
+      ? notice('We sent a verification link to <strong>' + esc(state.profile.email) + '</strong>. Open it to verify your email. It expires in 24 hours and can be used once. If you do not see it, check your spam folder or resend the email.')
+      : notice('Email delivery is not connected in this environment, so the link could not be sent automatically. Email delivery is a later stage; an administrator can still assist with verification.');
+  const body = '<p class="modal-text">Confirm the email address for <strong>' + esc(state.profile.email) + '</strong> to unlock campaigns, submissions and payouts.</p>' + content +
     '<div class="form-actions">' +
       '<button type="button" class="btn outline" data-action="verifyLater">Later</button>' +
       (link ? '<button type="button" class="btn primary" data-action="verifyNow">Verify email now</button>' : '') +
+      (!link && emailed ? '<button type="button" class="btn primary" data-action="verifyEmail">Resend email</button>' : '') +
       (link ? '<a class="btn ghost" href="' + esc(link) + '">Open verification link</a>' : '') +
     '</div>';
   openModal('Verify your email address', 'Verification protects campaign budgets and creator rewards.', body);
@@ -1001,7 +1006,7 @@ function renderAuthAction(h) {
         shell('<h1>Email verified</h1><p class="modal-text">Your email address is verified. Campaign, submission and payout actions are now unlocked for this account.</p><div class="form-actions" style="justify-content:flex-start">' + (state.authenticated ? button('Go to dashboard', 'dashboard', 'primary') : '<a class="btn primary" href="#home" data-go="home">Back to home</a>') + '</div>');
         toast('Email verified');
       } catch (e) {
-        shell('<h1>Link not valid</h1><p class="modal-text">' + esc(e.message) + '</p><p class="modal-text">Sign in and choose “Verify email” to create a fresh link.</p><div class="form-actions" style="justify-content:flex-start"><a class="btn primary" href="#home" data-go="home">Back to home</a>' + (state.authenticated ? '' : button('Sign in', 'dashboard', 'outline')) + '</div>');
+        shell('<h1>Link not valid</h1><p class="modal-text">' + esc(e.message) + '</p><p class="modal-text">Sign in and choose “Verify email” to send a fresh link.</p><div class="form-actions" style="justify-content:flex-start"><a class="btn primary" href="#home" data-go="home">Back to home</a>' + (state.authenticated ? '' : button('Sign in', 'dashboard', 'outline')) + '</div>');
       }
     })();
     return;
@@ -1308,9 +1313,10 @@ function openCommand() {
 async function verifyEmail() {
   if (!state.authenticated) { start(undefined, 'login'); return; }
   if (state.profile.emailVerified) { toast('Your email address is already verified.'); return; }
+  const cb = verifyCallback;
   try {
     const res = await api('verify/resend', {});
-    verifyModal(res.devVerifyLink || null);
+    verifyModal(res.devVerifyLink || null, cb, !!res.verificationEmailSent);
   } catch (e) { toast(e.message); }
 }
 
