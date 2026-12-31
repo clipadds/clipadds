@@ -150,11 +150,12 @@ await check('campaign creation validates every field and role', async () => {
   await c.post('campaign', camp({ mode: 'Paused' }), A1.cookie, 400);
 });
 await check('publishing creates an unfunded active campaign visible to the public marketplace', async () => {
-  await c.post('campaign', camp({ title: 'C1 Clipping', assets: 'https://drive.example/brief (illustrative)' }), A1.cookie);
+  await c.post('campaign', camp({ title: 'C1 Clipping', assets: 'https://drive.example/brief (ignored)' }), A1.cookie);
   const anon = await state('');
   assert.equal(anon.campaigns.length, 1);
   C1 = anon.campaigns[0];
   assert.equal(C1.status, 'Active'); assert.equal(C1.funding, 'unfunded'); assert.equal(C1.objective, 'Drive awareness');
+  assert.equal(C1.assets, '');
   assert.deepEqual(C1.platforms, ['YouTube', 'Instagram']); assert.deepEqual(C1.targets, ['IN']); assert.equal(C1.spent, 0);
   assert.equal((await state(A2.cookie)).campaigns.length, 0);
   assert.equal(JSON.stringify(anon).includes('password'), false);
@@ -189,7 +190,7 @@ await check('campaign edits are owner-only and cannot drop below recorded reward
   assert.equal(foreign.status, 403);
   await c.post('campaign', { ...camp({ brand: 'Acme', title: 'C1 Clipping', category: 'Clipping', objective: 'Updated objective', rate: 100, budget: 1000, platforms: ['YouTube', 'Instagram'], targets: ['IN', 'AE'], description: 'Clip the podcast.', requirements: 'Original edits only. 30-60 seconds.', assets: 'Brief v2', starts: today, ends: in30 }), id: C1.id }, A1.cookie);
   const mine = (await state(A1.cookie)).campaigns.find(x => x.id === C1.id);
-  assert.equal(mine.objective, 'Updated objective'); assert.deepEqual(mine.targets, ['IN', 'AE']); assert.equal(mine.assets, 'Brief v2');
+  assert.equal(mine.objective, 'Updated objective'); assert.deepEqual(mine.targets, ['IN', 'AE']); assert.equal(mine.assets, '');
 });
 await check('campaigns outside their date window cannot be joined', async () => {
   await c.post('campaign', camp({ title: 'Upcoming campaign', starts: tomorrow, ends: in30 }), A1.cookie);

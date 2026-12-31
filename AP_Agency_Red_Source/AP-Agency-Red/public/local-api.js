@@ -312,7 +312,6 @@
     const rate = int(b.rate, 1, 100000), budget = int(b.budget, rate, 100000000);
     const ps = list(b.platforms, platforms, 1), ts = list(b.targets || [], markets);
     const description = txt(b.description, 1000), requirements = txt(b.requirements, 1000);
-    const assets = optText(b.assets, 500);
     const starts = dateOrNull(b.starts), ends = dateOrNull(b.ends);
     if (starts && ends && starts > ends) fail(400, 'The end date must be on or after the start date.');
     const stamp = iso();
@@ -321,7 +320,8 @@
       const c = db.campaigns.find(x => x.id === cid && x.owner === u.id && x.status !== 'Archived');
       if (!c) fail(403, 'Campaign not available, archived, or the budget is below rewards already recorded.');
       if (budget < spentFor(db, cid)) fail(403, 'Campaign not available, archived, or the budget is below rewards already recorded.');
-      Object.assign(c, { brand, title, category, objective, rate, budget, platforms: ps, targets: ts, description, requirements, assets, starts, ends, updated: stamp });
+      // Brand/agency accounts cannot provide or change source material.
+      Object.assign(c, { brand, title, category, objective, rate, budget, platforms: ps, targets: ts, description, requirements, starts, ends, updated: stamp });
       save(db);
       return;
     }
@@ -331,7 +331,7 @@
     if (status === 'Active' && ends && ends < day()) fail(400, 'The end date cannot be in the past for a published campaign. Save it as a draft instead.');
     db.campaigns.push({
       id: uid('c'), owner: u.id, brand, title, category, objective, rate, budget,
-      platforms: ps, targets: ts, description, requirements, assets, starts, ends,
+      platforms: ps, targets: ts, description, requirements, assets: '', starts, ends,
       status, funding: 'unfunded', moderation: 'Normal', moderation_note: '',
       created: day(), updated: stamp
     });

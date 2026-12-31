@@ -474,13 +474,14 @@ async function saveCampaign(env, u, b) {
   const rate = int(b.rate, 1, 100000), budget = int(b.budget, rate, 100000000);
   const ps = list(b.platforms, platforms, 1), ts = list(b.targets || [], markets);
   const desc = txt(b.description, 1000), rules = txt(b.requirements, 1000);
-  const assets = optText(b.assets, 500);
   const starts = dateOrNull(b.starts), ends = dateOrNull(b.ends);
   if (starts && ends && starts > ends) fail(400, 'The end date must be on or after the start date.');
   const stamp = iso();
   if (b.id) {
     const cid = txt(b.id, 70);
-    const r = await run(env, `UPDATE campaigns SET brand=?,title=?,category=?,objective=?,rate=?,budget=?,platforms=?,targets=?,description=?,requirements=?,assets=?,starts=?,ends=?,updated=? WHERE id=? AND owner=? AND status<>'Archived' AND ?>=COALESCE((SELECT SUM(reward) FROM submissions WHERE campaign=? AND status='Approved'),0)`, brand, title, category, objective, rate, budget, ps, ts, desc, rules, assets, starts, ends, stamp, cid, u.id, budget, cid);
+    // Brand/agency accounts cannot provide or change source material: the legacy `assets`
+    // column is left untouched and only Clipadds admin source-video uploads are exposed.
+    const r = await run(env, `UPDATE campaigns SET brand=?,title=?,category=?,objective=?,rate=?,budget=?,platforms=?,targets=?,description=?,requirements=?,starts=?,ends=?,updated=? WHERE id=? AND owner=? AND status<>'Archived' AND ?>=COALESCE((SELECT SUM(reward) FROM submissions WHERE campaign=? AND status='Approved'),0)`, brand, title, category, objective, rate, budget, ps, ts, desc, rules, starts, ends, stamp, cid, u.id, budget, cid);
     if (!changed(r)) fail(403, 'Campaign not available, archived, or the budget is below rewards already recorded.');
     return;
   }
@@ -488,7 +489,7 @@ async function saveCampaign(env, u, b) {
   if (requested != null && !['Draft', 'Active'].includes(requested)) fail(400, 'Invalid campaign status.');
   const status = requested === 'Draft' ? 'Draft' : 'Active';
   if (status === 'Active' && ends && ends < day()) fail(400, 'The end date cannot be in the past for a published campaign. Save it as a draft instead.');
-  await run(env, 'INSERT INTO campaigns(id,owner,brand,title,category,objective,rate,budget,platforms,targets,description,requirements,assets,starts,ends,status,funding,moderation,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', id('c'), u.id, brand, title, category, objective, rate, budget, ps, ts, desc, rules, assets, starts, ends, status, 'unfunded', 'Normal', day(), stamp);
+  await run(env, 'INSERT INTO campaigns(id,owner,brand,title,category,objective,rate,budget,platforms,targets,description,requirements,assets,starts,ends,status,funding,moderation,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', id('c'), u.id, brand, title, category, objective, rate, budget, ps, ts, desc, rules, '', starts, ends, status, 'unfunded', 'Normal', day(), stamp);
 }
 
 async function setCampaignStatus(env, u, b) {

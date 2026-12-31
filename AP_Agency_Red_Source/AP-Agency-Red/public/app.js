@@ -1065,7 +1065,7 @@ function showCampaign(id) {
       '<strong>Platforms</strong><br>' + esc(c.platforms.join(', ')) + '<br><br>' +
       '<strong>Target markets</strong><br>' + esc(marketNames(c.targets)) + '<br><br>' +
       '<strong>Campaign window</strong><br>' + esc(c.starts || 'No start date') + ' → ' + esc(c.ends || 'No end date') + '<br><br>' +
-      '<strong>Assets / approved content source</strong><br>' + esc(c.assets || 'No external assets provided. Follow the brief and use only content you have rights to.') + '<br><br>' +
+      (c.sourceVideo ? '' : '<strong>Source material</strong><br>No source video uploaded by Clipadds admin yet. Follow the brief and use only content you have rights to.<br><br>') +
       '<strong>Funding</strong><br>' + (c.funding === 'unfunded' ? 'Unfunded test campaign · rewards are recorded only and no funds are held. Payment processing is not connected.' : esc(c.funding)) +
     '</div>' +
     (mine ? notice('Share the brief with creators. Review submissions to record eligible views and rewards.') : '') +
@@ -1107,7 +1107,6 @@ function campaignForm(id) {
       <div class="form-group full"><label for="camp-targets">Target markets <span class="optional">(optional · hold Ctrl or Command to select several)</span></label><select class="target-select" id="camp-targets" name="targets" multiple size="4">${geoCountries.map(g => '<option value="' + g.id + '" ' + ((c?.targets || []).includes(g.id) ? 'selected' : '') + '>' + esc(g.flag + ' ' + g.name) + '</option>').join('')}</select><small>Leave empty for no geographic restriction. Targeting is checked during manual review; geographic view verification is not connected.</small></div>
       <div class="form-group full"><label for="camp-desc">Campaign brief</label><textarea id="camp-desc" name="description" maxlength="1000" required placeholder="Describe the content you want…">${p('description')}</textarea></div>
       <div class="form-group full"><label for="camp-req">Creator rules and requirements</label><textarea id="camp-req" name="requirements" maxlength="1000" required placeholder="Length, format, rights, disclosure and eligibility requirements…">${p('requirements')}</textarea></div>
-      <div class="form-group full"><label for="camp-assets">Assets / approved content source <span class="optional">(optional)</span></label><textarea id="camp-assets" name="assets" maxlength="500" placeholder="Links or instructions for approved footage, brand kits or source material">${p('assets')}</textarea></div>
     </div>
     <div class="modal-info">Campaigns are created as <strong>unfunded</strong> records. Approving a submission records a reward against the campaign budget, but no funds are collected or transferred because payment processing is not connected.</div>
     <div class="error" id="form-error" role="alert"></div>
@@ -1125,7 +1124,7 @@ function campaignForm(id) {
     const vals = {
       brand: String(f.get('brand') || '').trim(), title: String(f.get('title') || '').trim(), category: String(f.get('category') || ''),
       objective: String(f.get('objective') || '').trim(), rate, budget, platforms: ps, targets: f.getAll('targets'),
-      description: String(f.get('description') || '').trim(), requirements: String(f.get('requirements') || '').trim(), assets: String(f.get('assets') || '').trim(),
+      description: String(f.get('description') || '').trim(), requirements: String(f.get('requirements') || '').trim(),
       starts: String(f.get('starts') || ''), ends: String(f.get('ends') || '')
     };
     if (!vals.brand || !vals.title || !vals.description || !vals.requirements) return formError('Complete the brand, title, brief and creator rules.');
