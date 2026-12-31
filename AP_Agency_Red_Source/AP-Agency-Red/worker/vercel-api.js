@@ -80,6 +80,7 @@ async function database() {
 async function getEnv() {
   const { binding } = await database();
   const adminEmail = process.env.CLIPADDS_ADMIN_EMAIL || process.env.AP_ADMIN_EMAIL || 'owner@clipadds.local';
+  const hasEmailProvider = Boolean((process.env.RESEND_API_KEY || '').trim() || (process.env.BREVO_API_KEY || '').trim());
   return {
     DB: binding,
     SUPABASE_URL: process.env.SUPABASE_URL || '',
@@ -90,7 +91,8 @@ async function getEnv() {
     CLIPADDS_TERMS_URL: process.env.CLIPADDS_TERMS_URL || '',
     CLIPADDS_PRIVACY_URL: process.env.CLIPADDS_PRIVACY_URL || '',
     CLIPADDS_ADMIN_EMAIL: adminEmail,
-    CLIPADDS_SHOW_VERIFY_LINK: process.env.CLIPADDS_SHOW_VERIFY_LINK ?? '1',
+    // With an email provider configured, verification links are delivered by email by default.
+    CLIPADDS_SHOW_VERIFY_LINK: process.env.CLIPADDS_SHOW_VERIFY_LINK ?? (hasEmailProvider ? '0' : '1'),
     CLIPADDS_DEV_EMAIL_LINKS: process.env.CLIPADDS_DEV_EMAIL_LINKS === '1' ? '1' : '0',
     CLIPADDS_LOGIN_OTP: process.env.CLIPADDS_LOGIN_OTP === '1' ? '1' : '0',
     RESEND_API_KEY: process.env.RESEND_API_KEY || '',

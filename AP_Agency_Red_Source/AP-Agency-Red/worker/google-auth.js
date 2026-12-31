@@ -39,11 +39,14 @@ export function googleAuth(h) {
   }
   const dashboard = role => role === 'agency' ? '#app/manage' : '#app/overview';
   function policies(env) {
-    const checked = value => {
-      try { const u = new URL(value); if (u.protocol === 'https:' && !u.username && !u.password) return u.href; } catch { /* invalid configuration */ }
+    const checked = (value, fallback) => {
+      const candidate = typeof value === 'string' && value.trim() ? value.trim() : fallback;
+      try { const u = new URL(candidate); if (u.protocol === 'https:' && !u.username && !u.password) return u.href; } catch { /* invalid configuration */ }
       fail(503, 'Profile registration is temporarily unavailable. Please contact Clipadds support.');
     };
-    return { termsUrl: checked(env.CLIPADDS_TERMS_URL), privacyUrl: checked(env.CLIPADDS_PRIVACY_URL) };
+    // The legal pages are part of the app (served at /terms and /privacy), so Google profile
+    // completion works without extra env vars; explicit URLs still override the defaults.
+    return { termsUrl: checked(env.CLIPADDS_TERMS_URL, origin + '/terms'), privacyUrl: checked(env.CLIPADDS_PRIVACY_URL, origin + '/privacy') };
   }
   async function pending(req, env) {
     const hash = await flowHash(req);
