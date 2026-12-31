@@ -116,7 +116,8 @@ const server = http.createServer(async (req, res) => {
       res.end(Buffer.from(await response.arrayBuffer())); return;
     }
     if (!['GET', 'HEAD'].includes(req.method)) { res.writeHead(405); res.end(); return; }
-    const route = url.pathname === '/' ? '/index.html' : url.pathname === '/admin' ? '/admin.html' : decodeURIComponent(url.pathname);
+    const pageRoutes = { '/': '/index.html', '/admin': '/admin.html', '/terms': '/terms.html', '/privacy': '/privacy.html' };
+    const route = pageRoutes[url.pathname] || decodeURIComponent(url.pathname);
     const file = resolve(publicDir, '.' + route);
     if (!file.startsWith(publicDir + sep)) { res.writeHead(404); res.end(); return; }
     let body;

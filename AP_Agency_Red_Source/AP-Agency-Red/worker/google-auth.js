@@ -207,7 +207,7 @@ export function googleAuth(h) {
       await batch(env, [
         dbp(env, 'INSERT INTO users(id,email,name,password_hash,salt,role,email_verified,status,created,updated) VALUES(?,?,?,?,?,?,1,?,?,?)', uid, i.email, name, await passwordHash(rand(), salt), salt, b.role, 'Active', stamp.slice(0, 10), stamp),
         dbp(env, 'INSERT INTO google_identities(subject,supabase_user_id,user_id,email,avatar_url,created) VALUES(?,?,?,?,?,?)', i.subject, i.supabaseId, uid, i.email, i.avatar, stamp),
-        dbp(env, 'INSERT INTO google_profiles(user_id,mobile,terms_accepted,privacy_accepted,policy_version) VALUES(?,?,?,?,?)', uid, mobile, stamp, stamp, '2026-12')
+        dbp(env, 'INSERT INTO google_profiles(user_id,mobile,terms_accepted,privacy_accepted,policy_version) VALUES(?,?,?,?,?)', uid, mobile, stamp, stamp, '2027-01')
       ]);
     } catch (error) {
       if (isUnique(error)) fail(409, 'This account already exists. Please sign in again.');

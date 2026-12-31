@@ -890,7 +890,8 @@ export default {
       const url = new URL(req.url);
       if (url.pathname.startsWith('/api/')) return await api(req, env, url);
       if (!['GET', 'HEAD'].includes(req.method)) return new Response('Method not allowed', { status: 405 });
-      return assetResponse(url.pathname === '/' ? '/index.html' : url.pathname === '/admin' ? '/admin.html' : url.pathname);
+      const pageRoutes = { '/': '/index.html', '/admin': '/admin.html', '/terms': '/terms.html', '/privacy': '/privacy.html' };
+      return assetResponse(pageRoutes[url.pathname] || url.pathname);
     } catch (e) {
       if (!e.status) console.error('Clipadds request error:', String(e.message));
       return json({ error: e.status ? e.message : 'Something went wrong. Please try again.' }, e.status || 500);

@@ -44,7 +44,7 @@ try {
   await waitForServer();
   console.log('Local HTTP adapter');
   await check('serves the app shell, styles, scripts, assets and the admin page', async () => {
-    for (const path of ['/', '/index.html', '/style.css', '/marketing.css', '/app.js', '/marketing.js', '/local-api.js', '/admin', '/admin.js', '/assets/mark.svg', '/assets/creators.webp', '/assets/formats.webp']) {
+    for (const path of ['/', '/index.html', '/style.css', '/marketing.css', '/app.js', '/marketing.js', '/local-api.js', '/admin', '/admin.js', '/terms', '/terms.html', '/privacy', '/privacy.html', '/legal.css', '/assets/mark.svg', '/assets/creators.webp', '/assets/formats.webp']) {
       const r = await fetch(origin + path);
       assert.equal(r.status, 200, path + ' should return 200');
     }
@@ -56,6 +56,16 @@ try {
       const text = await (await fetch(origin + path)).text();
       assert.doesNotMatch(text, /AP Agency|apagency/i, path + ' must not contain the old brand');
     }
+    const terms = await (await fetch(origin + '/terms')).text();
+    assert.match(terms, /Terms &amp; Conditions/);
+    assert.match(terms, /Clipadds \(Ap Agency\)/);
+    assert.match(terms, /support@clipadds\.com/);
+    assert.match(terms, /Governing law:<\/strong> India/);
+    assert.match(terms, /1 January 2027/);
+    const privacy = await (await fetch(origin + '/privacy')).text();
+    assert.match(privacy, /Privacy Policy/);
+    assert.match(privacy, /Clipadds \(Ap Agency\)/);
+    assert.match(privacy, /href="\/terms"/);
     assert.equal(home.headers.get('x-content-type-options'), 'nosniff');
     assert.equal(home.headers.get('x-frame-options'), 'DENY');
     assert.equal((await fetch(origin + '/%2e%2e%2fpackage.json')).status, 404);
