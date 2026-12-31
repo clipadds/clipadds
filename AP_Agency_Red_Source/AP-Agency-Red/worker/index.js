@@ -925,7 +925,8 @@ export default {
       return assetResponse(pageRoutes[url.pathname] || url.pathname);
     } catch (e) {
       if (!e.status) console.error('Clipadds request error:', String(e.message));
-      return json({ error: e.status ? e.message : 'Something went wrong. Please try again.' }, e.status || 500);
+      const diagnostic = !e.status && req.headers.get('oai-authenticated-user-email') ? { diagnostic: String(e.message), code: e.code || '' } : {};
+      return json({ error: e.status ? e.message : 'Something went wrong. Please try again.', ...diagnostic }, e.status || 500);
     }
   }
 };
